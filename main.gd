@@ -13071,7 +13071,7 @@ func ult_cutaway(skill: String) -> void:
 	cutin.add_child(big2)
 	cutin.show()
 	# Animate: bands sweep in, text slams, hold, everything flies out
-	Engine.time_scale = 0.04
+	Engine.time_scale = 0.0   # full freeze: nothing moves while the cutaway covers the field
 	band.position.x = -vp.x * 1.8
 	strip.position.x = vp.x * 1.2
 	face.position.x = -fs * 1.2
@@ -13095,9 +13095,10 @@ func ult_cutaway(skill: String) -> void:
 	var finish := func() -> void:
 		cutin.hide()
 		cutin.modulate.a = 1.0
-	tw.chain().tween_callback(resume)
+	# Fade the cutaway away first, THEN unfreeze, so you see the field before anything moves
 	tw.chain().tween_property(cutin, "modulate:a", 0.0, 0.18)
 	tw.chain().tween_callback(finish)
+	tw.chain().tween_callback(resume)
 	play_sfx("roar", 0.0, -2.0)
 	impact(0.1)
 
