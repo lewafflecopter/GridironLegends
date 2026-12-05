@@ -1366,8 +1366,8 @@ func start_career(p: String) -> void:
 
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Spin: ;   Truck: [   Magic: 6 7 8   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   Win: -"
-	return "Move: WASD   Spin: ;   Truck: [   Magic: 6 7 8   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   999: 9   Win: -"
+		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Spin: ;   Truck: [   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   Win: -"
+	return "Move: WASD   Spin: ;   Truck: [   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   999: 9 (outside plays)   Win: -"
 
 
 func skill_tree() -> Array:
@@ -1651,7 +1651,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == KEY_G:
 		toggle_god_mode()
 		return
-	if k == KEY_9 and state != "play":   # 9 is Haste during a play
+	if k == KEY_9 and state != "play":   # 9 is the Ultimate during a play
 		toggle_max_stats()
 		return
 	if state == "menu":
@@ -7958,7 +7958,7 @@ func show_awards(note: String) -> void:
 
 ## Returns true when the key was used here.
 func features_input(k: int) -> bool:
-	if k == KEY_5 and try_taunt():
+	if k == KEY_8 and try_taunt():
 		return true
 	if (k == KEY_MINUS or k == KEY_KP_SUBTRACT) and state in ["pre_snap", "play", "after_play"]:
 		quick_win()
@@ -8011,7 +8011,7 @@ func features_input(k: int) -> bool:
 			if drill_kind == "toss" and k >= KEY_1 and k <= KEY_3:
 				toss_throw(k - KEY_1)
 				return true
-			if (k == KEY_F or k == KEY_Q) and drill_kind == "" and not in_camp:
+			if (k == KEY_9 or k == KEY_F or k == KEY_Q) and drill_kind == "" and not in_camp:
 				try_ult()
 				return true
 		"after_play":
@@ -8889,7 +8889,7 @@ func finish_tutorial() -> void:
 	state = "after_play"
 	vel = Vector2.ZERO
 	var ups := add_xp(50)
-	var t := "TUTORIAL COMPLETE!  +50 XP\n\nRun: W A S D     Spin:  ;     Truck:  [     Magic: 6 7 8\n"
+	var t := "TUTORIAL COMPLETE!  +50 XP\n\nRun: W A S D     Spin:  ;     Truck:  [     Skills: 5 6 7   Ult: 9\n"
 	if career_pos == "QB":
 		t += "Throw: 1-4 (one key per receiver). A perfect throw glows gold.\n"
 	t += "Ultimate: F (the meter fills during games)\n\nCoach Stone: \"Not bad. Now let's see you do it against a real defender.\""
@@ -11550,9 +11550,9 @@ func set_body_pos(b: Array, p: Vector2) -> void:
 const MANA_MAX := 100.0
 const MANA_REGEN := 7.0     # per second during a play
 const ABILITIES := [
-	{"id": "blink", "key": KEY_6, "label": "6", "name": "Blink Step", "cost": 30.0},
-	{"id": "shock", "key": KEY_7, "label": "7", "name": "Shockwave", "cost": 45.0},
-	{"id": "haste", "key": KEY_8, "label": "8", "name": "Haste", "cost": 25.0},
+	{"id": "blink", "key": KEY_5, "label": "5", "name": "Blink Step", "cost": 30.0},
+	{"id": "shock", "key": KEY_6, "label": "6", "name": "Shockwave", "cost": 45.0},
+	{"id": "haste", "key": KEY_7, "label": "7", "name": "Haste", "cost": 25.0},
 ]
 var mana := MANA_MAX
 var iron_t := 0.0
@@ -12945,7 +12945,7 @@ func update_game_ui(_delta: float) -> void:
 	rows.append(["Truck", "[", truck_cd <= 0.0, false])
 	rows.append(["Skills", "6·7·8·9", mana >= 25.0, false])
 	rows.append(["Ultimate  " + ult_name(), "F", ult >= 100.0, true])
-	rows.append(["Taunt", "5", true, false])
+	rows.append(["Taunt", "8", true, false])
 	if career_pos != "QB":
 		rows.append(["Camera", "C", true, false])
 	for i in cmd_rows.size():
@@ -13270,7 +13270,7 @@ func build_ability_bar() -> void:
 	for i in 3:
 		var sl := AbilitySlot.new()
 		sl.kind = kinds[i]
-		sl.key = str(6 + i)
+		sl.key = str(5 + i)
 		sl.font = head_font
 		sl.size = Vector2(56, 80)
 		sl.position = Vector2(float(i) * 60.0, 10)
@@ -13279,7 +13279,7 @@ func build_ability_bar() -> void:
 		ab_slots.append(sl)
 	var u := AbilitySlot.new()
 	u.kind = "ult"
-	u.key = "F"
+	u.key = "9"
 	u.big = true
 	u.font = head_font
 	u.size = Vector2(76, 100)

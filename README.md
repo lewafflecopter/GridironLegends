@@ -61,10 +61,11 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Move | **W A S D** or arrow keys |
 | Spin move | **;** |
 | Truck stick | **[** (time it right before contact) |
-| Blink Step / Shockwave / Haste | **6 / 7 / 8** |
-| Ultimate | **F** or **Q** (when the gauge is full) |
-| Taunt | **5** |
+| Blink Step / Shockwave / Haste | **5 / 6 / 7** |
+| Ultimate | **9** (or F / Q) when the gauge is full |
+| Taunt | **8** |
 | Call a play | **1–6** on the playbook screen (Enter = coach calls it) |
+| Number keys | Top row or numpad both work |
 | Throw (QB) | **1–4** (tap = lob, hold = bullet) |
 | Camera | **C** |
 | Snap / Continue | **Enter** |
