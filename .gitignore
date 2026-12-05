@@ -1,0 +1,9 @@
+# Godot 4 cache and editor data (rebuilt automatically, never commit)
+.godot/
+*.tmp
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+# Old leftovers we don't use in the game
+models/_unused_zip_contents/

@@ -1,0 +1,96 @@
+# 🏈 Gridiron Legends
+
+**An anime-style fantasy football RPG made in Godot 4.**
+
+One year ago, Josh was the best high-school player in the state. The night of the
+championship, someone planted drugs in his locker. The Titans won, but Josh was kicked off
+the team, suspended for a year, and forgotten by every college.
+
+Now he's back, starting from the bottom of the Iron League with a small-town team,
+a coach who believes in him, a dog named Goku, and a question nobody can answer:
+**who set him up?**
+
+---
+
+## ✨ Features
+
+- **Arcade 8-on-8 football**: 3 linemen, QB, RB, 2 WRs and a TE vs. a full defense
+- **Play as a Running Back or a Quarterback**, chosen in the opening cutscene
+- **Blitz-style playbook**: six drawn play cards before every snap, with defensive looks to read
+- **Real drives**: 2 drives per half, 30 yards for a first down, a live game clock
+- **Moves and magic**:
+  - Spin and truck
+  - Blink Step, Shockwave and Haste on cooldowns
+  - A full-screen **Ultimate** cutaway
+- **Passing that rewards reading the field**:
+  - Tap for a lob, hold for a bullet
+  - Receivers show green / yellow / red for open / tight / covered
+- **Progression you can feel**: the Iron League is loose, the Legends League is elite,
+  and your stats and teammates push back
+- **RPG career**:
+  - 10 seasons, 4 leagues
+  - Levels, stat points and skill trees
+  - Loot with rarities and sets
+  - Teammate upgrades and recruits
+- **Story and bonds**:
+  - Cutscenes and a post-game press conference
+  - Bond with Rosa, Kira, Coach Stone and Goku to unlock perks and story scenes
+- **Hearthfield**: a town hub with a gear shop, a training hall, mini-games and a Hall of Fame
+- **Presentation**:
+  - Touchdown celebrations with instant replays
+  - Night games, rain and snow
+  - A living crowd and an original soundtrack
+
+---
+
+## ▶️ How to play
+
+1. Install **[Godot 4.7](https://godotengine.org/download)** (the standard version is fine).
+2. Download this repository: **Code → Download ZIP**, then unzip it.
+3. Open Godot and click **Import**, then pick `project.godot` in this folder.
+4. Press **F5** (or the ▶ Play button).
+
+The first time you open it, Godot takes a minute to import the 3D models.
+
+---
+
+## 🎮 Controls
+
+| Action | Key |
+|---|---|
+| Move | **W A S D** or arrow keys |
+| Spin move | **;** |
+| Truck stick | **[** (time it right before contact) |
+| Blink Step / Shockwave / Haste | **6 / 7 / 8** |
+| Ultimate | **F** or **Q** (when the gauge is full) |
+| Taunt | **5** |
+| Call a play | **1–6** on the playbook screen (Enter = coach calls it) |
+| Throw (QB) | **1–4** (tap = lob, hold = bullet) |
+| Camera | **C** |
+| Snap / Continue | **Enter** |
+| Team / Stats / Build / Skill tree | **M / K / P / T** |
+| In town: talk / pet Goku / bonds | **E / F / B** |
+
+---
+
+## 🛠️ Project layout
+
+```
+main.gd       All the game code (field, players, UI, story, town, league)
+main.tscn     The single scene that runs main.gd
+project.godot Godot project settings
+models/       3D characters (Josh, the lineman model, fallback figures)
+music/        Stadium theme and town music
+```
+
+The stadium, field, town, UI and sound effects are all built in code when the game starts.
+
+---
+
+## 🙏 Credits
+
+- **Game design**: Josh
+- **Code**: built with the help of Claude (Anthropic)
+- **Hero and player models**: made with [Meshy](https://www.meshy.ai/)
+- **Fallback human model**: *Animated Human* by [Quaternius](https://quaternius.com), CC0
+- **Engine**: [Godot Engine](https://godotengine.org)
