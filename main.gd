@@ -6454,7 +6454,7 @@ func ult_add(n: float) -> void:
 		n *= 1.15
 	ult = minf(ult + n, 100.0)
 	if was < 100.0 and ult >= 100.0:
-		popup(pos, "ULTIMATE READY  [F]", Color(1.0, 0.85, 0.2), 3.5)
+		popup(pos, "ULTIMATE READY  [9]", Color(1.0, 0.85, 0.2), 3.5)
 
 
 func try_ult() -> void:
@@ -6583,7 +6583,7 @@ func update_extra_ui(_real: float) -> void:
 		ult_bar.position = Vector2((vp.x - 300.0) * 0.5, vp.y - 140.0)
 		var full := ult >= 100.0
 		var active := ult_timer > 0.0
-		ult_label.text = ("%s ACTIVE!" % ult_name()) if active else (("ULTIMATE READY — press F:  %s" % ult_name()) if full else "ULTIMATE  %d%%" % int(ult))
+		ult_label.text = ("%s ACTIVE!" % ult_name()) if active else (("ULTIMATE READY — press 9:  %s" % ult_name()) if full else "ULTIMATE  %d%%" % int(ult))
 		var pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.012)
 		ult_label.add_theme_color_override("font_color", GOLD_TXT.lerp(Color.WHITE, pulse) if full or active else Color(0.85, 0.88, 0.95))
 		ult_label.reset_size()
@@ -12943,8 +12943,8 @@ func update_game_ui(_delta: float) -> void:
 		rows.append(["Pass", "1·2·3·4", charge_key == 0 and pass_state == "qb_pocket", false])
 	rows.append(["Spin", ";", spin_cd <= 0.0, false])
 	rows.append(["Truck", "[", truck_cd <= 0.0, false])
-	rows.append(["Skills", "6·7·8·9", mana >= 25.0, false])
-	rows.append(["Ultimate  " + ult_name(), "F", ult >= 100.0, true])
+	rows.append(["Skills", "5·6·7", mana >= 25.0, false])
+	rows.append(["Ultimate  " + ult_name(), "9", ult >= 100.0, true])
 	rows.append(["Taunt", "8", true, false])
 	if career_pos != "QB":
 		rows.append(["Camera", "C", true, false])
