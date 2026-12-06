@@ -767,6 +767,7 @@ func make_model_figure(jersey: Color, helmet: Color, number: int, parent: Node3D
 		for front in [true, false]:
 			var dc := Decal.new()
 			dc.texture_albedo = tex
+			dc.add_to_group("jersey_decal")
 			dc.size = Vector3(0.34, 0.42, 0.27)
 			dc.normal_fade = 0.45        # only the side facing the projector (no number bleeding through)
 			dc.upper_fade = 0.05
@@ -1658,6 +1659,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_controls_help()
 		return
 	# Testing cheats: only in debug builds (running from the editor), never in an exported game
+	if k == KEY_F4 and OS.is_debug_build():
+		# debug: toggle the jersey-number decals to measure their cost
+		var on := true
+		for dn in get_tree().get_nodes_in_group("jersey_decal"):
+			(dn as Node3D).visible = not (dn as Node3D).visible
+			on = (dn as Node3D).visible
+		print("PERF decals now ", "ON" if on else "OFF", " count=", get_tree().get_nodes_in_group("jersey_decal").size())
+		return
 	if k == KEY_G and ke.ctrl_pressed and ke.shift_pressed and OS.is_debug_build():
 		toggle_god_mode()   # Ctrl+Shift+G, so it can't be hit by accident
 		return
@@ -1961,9 +1970,20 @@ func read_move_input() -> Vector2:
 
 # ================================================================== the play
 
+var perf_us := 0          # script time spent in _process (debug readout)
+var perf_feat_us := 0
+
+
 func _process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec()
 	features_process(delta)
+	perf_feat_us = Time.get_ticks_usec() - t0
 	update_score_bug()
+	_process_rest(delta)
+	perf_us = Time.get_ticks_usec() - t0
+
+
+func _process_rest(delta: float) -> void:
 	# Anime speed lines: kick in when you're flying
 	var want_lines := 0.0
 	if state == "play":
@@ -7184,8 +7204,25 @@ func update_fx(delta: float) -> void:
 
 # ================================================================== per-frame hooks
 
+var perf_t := 0.0
+
+
 func features_process(delta: float) -> void:
 	var real := delta / maxf(Engine.time_scale, 0.01)
+	if OS.is_debug_build():
+		perf_t += real
+		if perf_t >= 2.0:
+			perf_t = 0.0
+			print("PERF script_ms=%.1f feat_ms=%.1f fps=%d proc_ms=%.1f phys_ms=%.1f draws=%d objs=%d prims=%d nodes=%d orphan=%d vram=%dMB state=%s fx=%d kifx=%d popups=%d" % [
+				perf_us / 1000.0, perf_feat_us / 1000.0, Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+				Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+				Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+				Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
+				int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+				state, fx.size(), ki_fx.size(), popups.size()])
 	update_tip(real)
 	update_hub()
 	update_star_moves(delta)
@@ -12181,6 +12218,7 @@ func make_lineman(jersey: Color, accent: Color, number: int, parent: Node3D = nu
 		for front in [true, false]:
 			var dc := Decal.new()
 			dc.texture_albedo = tex
+			dc.add_to_group("jersey_decal")
 			dc.size = Vector3(nw, 0.4 * kz, nw * 0.8)
 			dc.normal_fade = 0.45
 			dc.upper_fade = 0.05
