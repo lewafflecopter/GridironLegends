@@ -1593,6 +1593,13 @@ func _input(event: InputEvent) -> void:
 	if fg_active:
 		fg_mouse(event)
 		return
+	if tp_active:
+		tp_mouse(event)
+		return
+	if pass_state == "ball_ctrl" and event is InputEventMouseMotion:
+		# Mouse flies the ball: left/right turns it, up/down raises and lowers it
+		bc_mouse = true
+		bc_mouse_d += (event as InputEventMouseMotion).relative
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -1622,6 +1629,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if fg_active:
 		fg_input(k)
+		return
+	if tp_active:
+		tp_input(k)
 		return
 	if k == KEY_G and state == "play" and career_pos == "QB":
 		fg_open()
@@ -1903,7 +1913,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if ult_freeze or pass_state == "ball_ctrl":
 				return   # frozen for the ultimate cutaway / flying the ball
 			if career_pos == "QB" and pass_state == "qb_pocket" and k >= KEY_1 and k <= KEY_4:
-				start_throw_charge(k - KEY_1 + 1)
+				if throw_pick:
+					tp_open(k - KEY_1 + 1)
+				else:
+					start_throw_charge(k - KEY_1 + 1)
 				return
 			if ai_carrier:
 				return   # your receiver is running it himself
@@ -4009,6 +4022,11 @@ func qb_throw(key: int) -> void:
 	var rp: Vector2 = r["pos"]
 	var flight := maxf(pos.distance_to(rp) / ball_speed, 0.35)
 	var land := rp + (r["vel"] as Vector2) * flight
+	if tp_land != Vector2.INF:
+		# Throw Pick: you chose the spot, so the ball goes there (accuracy still wobbles it a bit)
+		land = tp_land
+		flight = maxf(pos.distance_to(land) / ball_speed, 0.35)
+		tp_land = Vector2.INF
 	var err := maxf(0.15, 2.4 - acc * 0.022)
 	err *= 1.0 - 0.15 * rank("placement")
 	err *= lerpf(0.85, 1.15, throw_power)   # touch passes are easier to place
@@ -7173,6 +7191,7 @@ func features_process(delta: float) -> void:
 	update_star_moves(delta)
 	update_shockwave()
 	update_ki(delta)
+	update_throw_pick()
 	update_fx(delta)
 	crowd_hype = maxf(crowd_hype - real * 0.25, 0.15 if state in ["play", "pre_snap", "after_play"] else 0.05)
 	if crowd_mat:
@@ -19619,6 +19638,8 @@ var bc_ui: Control
 var bc_bar: ColorRect
 var bc_light: OmniLight3D
 var bc_used := false          # once per game
+var bc_mouse := false         # mouse steering kicked in (moved the mouse during Ball Control)
+var bc_mouse_d := Vector2.ZERO  # mouse movement since last frame
 
 
 func bc_start() -> void:
@@ -19636,6 +19657,8 @@ func bc_start() -> void:
 	bc_h = clampf(b3.y, 1.6, 3.2)
 	bc_t = BC_TIME
 	bc_fall = false
+	bc_mouse = false
+	bc_mouse_d = Vector2.ZERO
 	pass_state = "ball_ctrl"
 	target_ring.visible = false
 	for r in receivers:
@@ -19668,11 +19691,19 @@ func update_ball_ctrl(delta: float) -> void:
 	if turn != 0.0 and not bc_fall:
 		var want := (bc_dir + right * turn * 1.3).normalized()
 		bc_dir = bc_dir.slerp(want, clampf(3.4 * delta, 0.0, 1.0)).normalized()
+	elif bc_mouse and not bc_fall and absf(bc_mouse_d.x) > 0.0:
+		# Mouse left/right turns the ball (like a flight stick)
+		var k := clampf(bc_mouse_d.x * 0.006, -0.6, 0.6)
+		bc_dir = (bc_dir + right * k).normalized()
+	var mouse_dy := bc_mouse_d.y
+	bc_mouse_d = Vector2.ZERO
 	var want_spd := 17.0
 	if key_down(KEY_W, KEY_UP):
 		want_spd = 23.0
-	elif key_down(KEY_S, KEY_DOWN):
+	elif key_down(KEY_S, KEY_DOWN) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		want_spd = 10.0
+	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		want_spd = 23.0
 	bc_spd = move_toward(bc_spd, want_spd, 20.0 * delta)
 	# height: Space climbs over hands, otherwise it cruises at catch height; falls when out of juice
 	if bc_t <= 0.0 and not bc_fall:
@@ -19684,6 +19715,9 @@ func update_ball_ctrl(delta: float) -> void:
 		bc_spd = move_toward(bc_spd, 9.0, 12.0 * delta)
 	elif Input.is_physical_key_pressed(KEY_SPACE):
 		bc_h = move_toward(bc_h, 3.6, 4.0 * delta)
+	elif bc_mouse:
+		# Mouse up = ball up, mouse down = ball down. It stays where you put it.
+		bc_h = clampf(bc_h - mouse_dy * 0.012, 0.9, 4.2)
 	else:
 		bc_h = move_toward(bc_h, 1.9, 3.0 * delta)
 	var prev := ball_node.position
@@ -19748,6 +19782,7 @@ func update_ball_ctrl(delta: float) -> void:
 
 func bc_finish() -> void:
 	Engine.time_scale = 1.0
+	target_ring.visible = false
 	if bc_light and is_instance_valid(bc_light):
 		bc_light.queue_free()
 	bc_light = null
@@ -19784,9 +19819,9 @@ func bc_build_ui() -> void:
 	bc_bar.size = Vector2(400, 14)
 	bc_bar.position = Vector2(x0, y0)
 	bc_ui.add_child(bc_bar)
-	var hint := ui_label("A / D  bank     W  faster     S  slower     SPACE  climb over hands", 15, Color.WHITE, head_font, 4)
-	hint.position = Vector2(x0 - 100, y0 + 22)
-	hint.size = Vector2(600, 24)
+	var hint := ui_label("MOUSE: left/right turn · up/down raise/lower · hold Left-click faster · hold Right-click slower      KEYS: A/D turn · W faster · S slower · SPACE climb", 14, Color.WHITE, head_font, 4)
+	hint.position = Vector2(x0 - 300, y0 + 22)
+	hint.size = Vector2(1000, 24)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bc_ui.add_child(hint)
 
@@ -19821,3 +19856,281 @@ func jersey_num_tex(number: int, col: Color) -> Texture2D:
 	var tex := vp.get_texture()
 	jersey_tex_cache[key] = tex
 	return tex
+
+
+# ================================================================== THROW PICK (QB): freeze, choose the pass, place it
+# Press a receiver's key (1-4) in the pocket: the play FREEZES. Choose the pass type
+# (BULLET / TOUCH / LOB) and drag the landing spot to lead him (mouse or WASD). A dotted arc
+# shows the throw; the ring says if the spot is OPEN, TIGHT or COVERED. Click / Enter to throw.
+
+const TP_TYPES := ["BULLET", "TOUCH", "LOB"]
+const TP_POWER := [1.0, 0.5, 0.0]       # throw_power used by qb_throw
+const TP_COLS := [Color(1.0, 0.55, 0.2), Color(0.5, 1.0, 0.6), Color(0.5, 0.8, 1.0)]
+var throw_pick := true                  # false = old tap/hold throwing
+var tp_active := false
+var tp_key := 1
+var tp_type := 1
+var tp_lead := Vector2.ZERO             # offset from where he'd be when the ball arrives
+var tp_land := Vector2.INF              # set right before qb_throw
+var tp_ms := 0
+var tp_root: Node3D
+var tp_dots: Array = []
+var tp_ring: MeshInstance3D
+var tp_ui: Control
+var tp_info: Label
+var tp_btns: Array = []                 # [SlantBox, Label, Rect2 screen]
+var tp_mouse_used := false
+
+
+func tp_ball_speed(power: float) -> float:
+	var s := 16.0 + stat_val("arm") * 0.12
+	s *= 1.0 + 0.05 * rank("strong_arm") + 0.06 * rank("frozen_rope")
+	return s * lerpf(0.62, 1.35, power)
+
+
+## Where he'll be when this pass gets there (before your lead adjustment).
+func tp_base_spot() -> Vector2:
+	var r := receiver_with_key(tp_key)
+	if r.is_empty():
+		return pos
+	var rp: Vector2 = r["pos"]
+	var fl := maxf(pos.distance_to(rp) / tp_ball_speed(TP_POWER[tp_type]), 0.35)
+	return rp + (r["vel"] as Vector2) * fl
+
+
+## How far he can throw it: all arm (plus the deep-ball perks).
+func tp_max_range() -> float:
+	return 32.0 + stat_val("arm") * 0.35 + 3.0 * rank("deep_shot") + (8.0 if has_perk("bomb_squad") else 0.0)
+
+
+func tp_spot() -> Vector2:
+	var s := tp_base_spot() + tp_lead
+	var off := s - pos
+	if off.length() > tp_max_range():
+		s = pos + off.normalized() * tp_max_range()   # beyond his arm: as far as he can get it
+	return Vector2(clampf(s.x, 0.5, FIELD_LEN - 0.5), clampf(s.y, 0.8, FIELD_W - 0.8))
+
+
+func tp_open(key: int) -> void:
+	if tp_active or receiver_with_key(key).is_empty() or ult_freeze:
+		return
+	tp_active = true
+	tp_key = key
+	tp_lead = Vector2.ZERO
+	tp_mouse_used = false
+	tp_ms = Time.get_ticks_msec()
+	Engine.time_scale = 0.0
+	ult_freeze = true
+	play_sfx("whoosh", 0.0, -8.0)
+	tp_build()
+
+
+func tp_close(throw_it: bool) -> void:
+	if not tp_active:
+		return
+	tp_active = false
+	ult_freeze = false
+	Engine.time_scale = 1.0
+	if tp_root and is_instance_valid(tp_root):
+		tp_root.queue_free()
+	tp_root = null
+	tp_dots = []
+	if tp_ui and is_instance_valid(tp_ui):
+		tp_ui.queue_free()
+	tp_ui = null
+	tp_btns = []
+	if throw_it and pass_state == "qb_pocket" and state == "play":
+		throw_power = TP_POWER[tp_type]
+		tp_land = tp_spot()
+		qb_throw(tp_key)
+		tp_land = Vector2.INF
+
+
+func tp_input(k: int) -> void:
+	match k:
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			if not receiver_with_key(k - KEY_0).is_empty():
+				tp_key = k - KEY_0
+				tp_lead = Vector2.ZERO
+		KEY_TAB, KEY_Q:
+			tp_type = (tp_type + 1) % 3
+		KEY_E:
+			tp_type = (tp_type + 2) % 3
+		KEY_ENTER, KEY_SPACE:
+			tp_close(true)
+		KEY_ESCAPE, KEY_BACKSPACE:
+			tp_close(false)
+
+
+func tp_mouse(event: InputEvent) -> void:
+	var mm := event as InputEventMouseMotion
+	if mm:
+		var g := fg_ground(mm.position)
+		if g != Vector2.INF:
+			tp_mouse_used = true
+			tp_lead = g - tp_base_spot()   # anywhere on the field; tp_spot() caps it at his arm range
+		return
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed:
+		return
+	get_viewport().set_input_as_handled()
+	match mb.button_index:
+		MOUSE_BUTTON_WHEEL_UP:
+			tp_type = (tp_type + 2) % 3
+		MOUSE_BUTTON_WHEEL_DOWN:
+			tp_type = (tp_type + 1) % 3
+		MOUSE_BUTTON_RIGHT:
+			tp_close(false)
+		MOUSE_BUTTON_LEFT:
+			for i in tp_btns.size():
+				var r: Rect2 = tp_btns[i][2]
+				if r.has_point(mb.position):
+					tp_type = i
+					return
+			tp_close(true)
+
+
+## Every frame while frozen (real time): WASD nudges the spot, then redraw the arc/ring/info.
+func update_throw_pick() -> void:
+	if not tp_active:
+		return
+	var now := Time.get_ticks_msec()
+	var rdt := clampf(float(now - tp_ms) / 1000.0, 0.0, 0.1)
+	tp_ms = now
+	var nudge := Vector2.ZERO
+	if key_down(KEY_W, KEY_UP):
+		nudge.x += 1.0
+	if key_down(KEY_S, KEY_DOWN):
+		nudge.x -= 1.0
+	if key_down(KEY_D, KEY_RIGHT):
+		nudge.y += 1.0
+	if key_down(KEY_A, KEY_LEFT):
+		nudge.y -= 1.0
+	if nudge != Vector2.ZERO:
+		# screen-relative: forward is downfield, right is the camera's right
+		var b := cam.global_transform.basis
+		var fwd := Vector2(-b.z.x, -b.z.z).normalized()
+		var right := Vector2(b.x.x, b.x.z).normalized()
+		tp_lead = tp_lead + (fwd * nudge.x + right * nudge.y) * 12.0 * rdt
+	tp_draw()
+
+
+func tp_build() -> void:
+	tp_root = Node3D.new()
+	add_child(tp_root)
+	tp_dots = []
+	for i in 22:
+		var d := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.11
+		sm.height = 0.22
+		sm.radial_segments = 8
+		sm.rings = 4
+		d.mesh = sm
+		d.material_override = fg_mat(Color.WHITE, 0.9)
+		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tp_root.add_child(d)
+		tp_dots.append(d)
+	tp_ring = MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.85
+	tor.outer_radius = 1.0
+	tor.rings = 32
+	tor.ring_segments = 6
+	tp_ring.mesh = tor
+	tp_ring.material_override = fg_mat(Color.WHITE, 0.9)
+	tp_root.add_child(tp_ring)
+	# UI: bottom panel with the three pass buttons + info
+	var vp := get_viewport().get_visible_rect().size
+	tp_ui = Control.new()
+	tp_ui.size = vp
+	tp_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(tp_ui)
+	var tint := ColorRect.new()
+	tint.color = Color(0.02, 0.04, 0.1, 0.18)
+	tint.size = vp
+	tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tp_ui.add_child(tint)
+	var bw := 190.0
+	var x0 := vp.x * 0.5 - (bw * 3.0 + 24.0) * 0.5
+	var y0 := vp.y - 170.0
+	tp_btns = []
+	for i in 3:
+		var b := slant(TP_COLS[i].darkened(0.55), TP_COLS[i].darkened(0.8), Vector2(bw, 50), false, 10.0, TP_COLS[i], 1.0)
+		b.position = Vector2(x0 + i * (bw + 12.0), y0)
+		tp_ui.add_child(b)
+		var l := ui_label(TP_TYPES[i], 22, Color.WHITE, head_font, 5)
+		l.size = Vector2(bw, 50)
+		l.position = Vector2(0, 8)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_child(l)
+		tp_btns.append([b, l, Rect2(b.position, Vector2(bw, 50))])
+	tp_info = ui_label("", 17, Color.WHITE, head_font, 4)
+	tp_info.position = Vector2(0, y0 + 60)
+	tp_info.size = Vector2(vp.x, 80)
+	tp_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tp_ui.add_child(tp_info)
+	var hint := ui_label("Mouse / WASD: lead him   ·   Tab / Q / E / wheel: pass type   ·   1-4: switch receiver   ·   Click / Enter: THROW   ·   Esc / right-click: cancel", 14, Color(0.8, 0.85, 0.95), null, 3)
+	hint.position = Vector2(0, vp.y - 40)
+	hint.size = Vector2(vp.x, 24)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tp_ui.add_child(hint)
+
+
+func tp_draw() -> void:
+	if tp_root == null or not is_instance_valid(tp_root):
+		return
+	var land := tp_spot()
+	var spd := tp_ball_speed(TP_POWER[tp_type])
+	var fl := maxf(pos.distance_to(land) / spd, 0.35)
+	var arc := lerpf(clampf(fl * 3.6, 3.0, 9.0), clampf(fl * 0.8, 0.4, 1.6), TP_POWER[tp_type])
+	var a3 := Vector3(pos.x, 2.2, pos.y)
+	var b3 := Vector3(land.x, 1.3, land.y)
+	var col: Color = TP_COLS[tp_type]
+	var tn := float(Time.get_ticks_msec()) / 1000.0
+	for i in tp_dots.size():
+		var k := (float(i) + fmod(tn * 2.0, 1.0)) / float(tp_dots.size())
+		var d: MeshInstance3D = tp_dots[i]
+		d.position = a3.lerp(b3, k) + Vector3(0, sin(k * PI) * arc, 0)
+		(d.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.9)
+	# how open is the spot?
+	var nd := 99.0
+	for df in defenders:
+		if float(df["stun"]) > 0.0:
+			continue
+		nd = minf(nd, (df["pos"] as Vector2).distance_to(land))
+	var verdict := "OPEN"
+	var vcol := Color(0.4, 1.0, 0.5)
+	if nd < 1.6:
+		verdict = "COVERED"
+		vcol = Color(1.0, 0.35, 0.3)
+	elif nd < 3.2:
+		verdict = "TIGHT WINDOW"
+		vcol = Color(1.0, 0.85, 0.3)
+	tp_ring.position = Vector3(land.x, 0.08, land.y)
+	tp_ring.scale = Vector3.ONE * (1.0 + 0.08 * sin(tn * 8.0))
+	(tp_ring.material_override as StandardMaterial3D).albedo_color = Color(vcol.r, vcol.g, vcol.b, 0.95)
+	for i in tp_btns.size():
+		var bx: SlantBox = tp_btns[i][0]
+		bx.glow = 1.0 if i == tp_type else 0.0
+		bx.modulate = Color.WHITE if i == tp_type else Color(0.6, 0.6, 0.65)
+	var r := receiver_with_key(tp_key)
+	var who := "?"
+	if not r.is_empty():
+		var id := String(lineup.get(String(r["slot"]), ""))
+		who = String(r["slot"]) + "  " + ("Josh" if id == "you" else (String(player_info(id)["name"]) if id != "" else ""))
+	var lead_txt := "on him"
+	if tp_lead.length() > 0.6:
+		var parts: Array = []
+		if tp_lead.x > 0.5:
+			parts.append("%d yd deeper" % int(round(tp_lead.x)))
+		elif tp_lead.x < -0.5:
+			parts.append("%d yd short" % int(round(-tp_lead.x)))
+		if absf(tp_lead.y) > 0.5:
+			parts.append("%d yd %s" % [int(round(absf(tp_lead.y))), "toward the sideline" if (land.y < FIELD_W * 0.5) == (tp_lead.y < 0.0) else "inside"])
+		lead_txt = ", ".join(PackedStringArray(parts))
+	if (tp_base_spot() + tp_lead - pos).length() > tp_max_range():
+		lead_txt += "  (MAX RANGE %d yd)" % int(tp_max_range())
+	tp_info.text = "THROWING TO [%d] %s   ·   %s   ·   lead: %s   ·   [color] %s" % [tp_key, who, TP_TYPES[tp_type], lead_txt, verdict]
+	tp_info.text = tp_info.text.replace("[color] ", "")
+	tp_info.add_theme_color_override("font_color", vcol.lerp(Color.WHITE, 0.55))
