@@ -36,13 +36,42 @@ const STAT_NAMES := {
 const LEAGUES := [
 	{"name": "Iron League", "base": 6.0, "teams": ["Ironvale Golems", "Duskwood Wolves", "Stormhold Giants", "Emberfall Drakes",
 		"Frostmere Yetis", "Saltmarsh Krakens", "Thornbridge Trolls", "Ashen Wraiths", "Goldcrest Griffins"]},
-	{"name": "Silver League", "base": 28.0, "teams": ["Blackspire Titans", "Mistral Harpies", "Cindervale Phoenixes", "Ravenmoor Banshees",
+	{"name": "Silver League", "base": 40.0, "teams": ["Blackspire Titans", "Mistral Harpies", "Cindervale Phoenixes", "Ravenmoor Banshees",
 		"Ironhide Minotaurs", "Glimmerdeep Basilisks", "Highcrag Rocs", "Venomreach Hydras", "Sunspire Lions"]},
-	{"name": "Gold League", "base": 52.0, "teams": ["Dragonmaw Wyrms", "Obsidian Sentinels", "Starfall Valkyries", "Thunderpeak Behemoths",
+	{"name": "Gold League", "base": 58.0, "teams": ["Dragonmaw Wyrms", "Obsidian Sentinels", "Starfall Valkyries", "Thunderpeak Behemoths",
 		"Shadowfen Liches", "Crystalhold Colossi", "Bloodmoon Werewolves", "Skyreach Griffons", "Emberhorn Djinn"]},
-	{"name": "Legends League", "base": 75.0, "teams": ["Olympus Immortals", "Abyssal Leviathans", "Celestial Seraphs", "Eternal Pharaohs",
+	{"name": "Legends League", "base": 78.0, "teams": ["Olympus Immortals", "Abyssal Leviathans", "Celestial Seraphs", "Eternal Pharaohs",
 		"Void Reapers", "Primordial Krakens", "Worldtree Ents", "Infernal Hellhounds", "Titanfall Colossi"]},
 ]
+# Silver League: hand-built teams. Each one has a defensive identity ("style") that changes
+# how its players behave on the field, a fixed star, and a rating offset on top of the league base.
+const TEAM_STYLES := {
+	"brutes": {"name": "BRUTES", "desc": "Huge hitters. Much harder to break their tackles."},
+	"ballhawk": {"name": "BALLHAWKS", "desc": "Elite secondary. Tight coverage, jumps routes."},
+	"speed": {"name": "SPEED", "desc": "Everyone is fast. Hard to outrun to the edge."},
+	"blitz": {"name": "BLITZ", "desc": "Fires off the snap. The pocket collapses fast."},
+	"swarm": {"name": "SWARM", "desc": "Smart and relentless. Always rallying to the ball."},
+}
+const TEAM_INFO := {
+	"Blackspire Titans": {"col": Color(0.12, 0.12, 0.16), "style": "brutes", "off": 4.0,
+		"star": "Grimjaw Ironsides", "role": "DL", "num": 99, "motto": "Nothing gets past the wall."},
+	"Mistral Harpies": {"col": Color(0.55, 0.78, 0.9), "style": "ballhawk", "off": 1.0,
+		"star": "Night Viper Reyes", "role": "CB", "num": 21, "motto": "Throw it our way. Please."},
+	"Cindervale Phoenixes": {"col": Color(0.95, 0.42, 0.1), "style": "speed", "off": 2.0,
+		"star": "Blitz Achebe", "role": "S", "num": 3, "motto": "You can't outrun fire."},
+	"Ravenmoor Banshees": {"col": Color(0.35, 0.15, 0.45), "style": "blitz", "off": 0.0,
+		"star": "Ghost Draven", "role": "LB", "num": 13, "motto": "You'll hear us before you see us."},
+	"Ironhide Minotaurs": {"col": Color(0.5, 0.2, 0.12), "style": "brutes", "off": -1.0,
+		"star": "Hammerfist Okonjo", "role": "LB", "num": 54, "motto": "Head down. Charge."},
+	"Glimmerdeep Basilisks": {"col": Color(0.1, 0.55, 0.4), "style": "ballhawk", "off": 3.0,
+		"star": "Razor Nakashima", "role": "S", "num": 8, "motto": "One look and you're frozen."},
+	"Highcrag Rocs": {"col": Color(0.85, 0.75, 0.55), "style": "speed", "off": -2.0,
+		"star": "Cyclone Lindgren", "role": "CB", "num": 1, "motto": "Strike from above."},
+	"Venomreach Hydras": {"col": Color(0.4, 0.75, 0.15), "style": "swarm", "off": 5.0,
+		"star": "Wolfsbane Duval", "role": "LB", "num": 66, "motto": "Cut one down, two more show up."},
+	"Sunspire Lions": {"col": Color(0.95, 0.78, 0.2), "style": "blitz", "off": 8.0,
+		"star": "Thunder Kane", "role": "DL", "num": 91, "motto": "Kings of the Silver League."},
+}
 const STAR_FIRST := ["Grimjaw", "Vex", "Boulder", "Night Viper", "Ironclad", "Razor", "Hammerfist", "Ghost", "Tank", "Blitz",
 	"Thunder", "Dagger", "Juggernaut", "Wolfsbane", "Brick", "Cyclone"]
 const STAR_LAST := ["Thorne", "Malakai", "Okonjo", "Reyes", "Vasquez", "Kowalski", "Draven", "Achebe", "Lindgren", "Marchetti",
@@ -1338,6 +1367,7 @@ func start_game() -> void:
 
 func show_menu() -> void:
 	state = "menu"
+	exhibition = false
 	paint_field(opp_color())
 	endzone_label.text = "GRIDIRON LEGENDS"
 	los_line.visible = false
@@ -1366,8 +1396,8 @@ func start_career(p: String) -> void:
 
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Spin: ;   Truck: [   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   Win: -"
-	return "Move: WASD   Spin: ;   Truck: [   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   999: 9 (outside plays)   Win: -"
+		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   Win: -"
+	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   999: 9 (outside plays)   Win: -"
 
 
 func skill_tree() -> Array:
@@ -1440,6 +1470,7 @@ func setup_moment() -> void:
 	popups.clear()
 	spawn_players()
 	apply_star()
+	apply_team_style()
 	after_spawn()
 
 	los_line.position = Vector3(los, 0.015, FIELD_W * 0.5)
@@ -1452,8 +1483,8 @@ func setup_moment() -> void:
 	update_camera(0.0, true)
 	var intro := moment_text() + "\n\n[Enter] Snap the ball"
 	if not in_camp:
-		var head := "LEGENDS  %d  —  %d  %s        Q%d   ·   Drive %d of %d   ·   Play %d\n" % [home_score, away_score,
-			opponent_name().split(" ")[1].to_upper(), int(cur.get("q", 1)), drive_num, DRIVES_PER_GAME, drive_play + 1]
+		var head := "LEGENDS  %d  —  %d  %s        %s   ·   Drive %d of %d   ·   Play %d\n" % [home_score, away_score,
+			opponent_name().split(" ")[1].to_upper(), period_name(), drive_num, DRIVES_PER_GAME, drive_play + 1]
 		if sim_lines.size() > 0:
 			head += "\n" + "\n".join(PackedStringArray(sim_lines)) + "\n"
 		intro = head + "\n" + intro
@@ -1464,9 +1495,9 @@ func setup_moment() -> void:
 	elif moment_idx == 0:
 		var gl := ("WEEK %d of %d" % [week + 1, GAMES_PER_SEASON]) if playoff_stage == "" else ("PLAYOFF SEMIFINAL" if playoff_stage == "semi" else "CHAMPIONSHIP")
 		var star := league_teams[opp_team_idx] as Dictionary
-		intro = "SEASON %d  ·  %s  ·  %s\nvs %s (%d-%d)   ·   defense rating %d\nSTAR: #%d %s (%s) — way better than everyone else. Watch him.\n\n" % [season,
+		intro = "SEASON %d  ·  %s  ·  %s\nvs %s (%d-%d)   ·   defense rating %d\nSTAR: #%d %s (%s) — way better than everyone else. Watch him.\n" % [season,
 			LEAGUES[league_idx]["name"].to_upper(), gl, opponent_name(), int(star["w"]), int(star["l"]), int(opp_rating()),
-			int(star["star_num"]), star["star"], star["star_role"]] + intro
+			int(star["star_num"]), star["star"], star["star_role"]] + style_line() + "\n" + intro
 		if season_note != "":
 			intro = season_note + "\n\n" + intro
 	last_intro = intro + game_intro_extras()
@@ -1658,9 +1689,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_1:
 			new_career()
 		elif k == KEY_2 or k == KEY_N:
-			play_now()
+			show_league_pick()
 		elif k == KEY_3 or k == KEY_C:
 			continue_career()
+		return
+	if state == "league_pick":
+		if k >= KEY_1 and k < KEY_1 + LEAGUES.size():
+			pick_league(k - KEY_1)
+		elif k == KEY_ESCAPE or k == KEY_BACKSPACE:
+			close_league_pick()
+			show_menu()
 		return
 	if features_input(k):
 		return
@@ -1814,9 +1852,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				return   # your receiver is running it himself
 			if try_ability(k):
 				return
-			if k == KEY_SEMICOLON or k == KEY_E:   # (juke removed: it was too strong)
+			# 1 / 2 are throws in the pocket, spin / truck once you're running with it
+			if k == KEY_1 or k == KEY_SEMICOLON or k == KEY_E:   # (juke removed: it was too strong)
 				try_spin()
-			elif k == KEY_BRACKETLEFT or k == KEY_B:
+			elif k == KEY_2 or k == KEY_BRACKETLEFT or k == KEY_B:
 				try_truck()
 		"after_play", "game_over":
 			if k >= KEY_1 and k <= KEY_4:
@@ -3933,8 +3972,8 @@ func update_hud() -> void:
 	hud_sub.text = "Season %d/%d   ·   %s   ·   %s   ·   %d-%d" % [season, MAX_SEASONS, LEAGUES[league_idx]["name"],
 		("Week %d/%d" % [week + 1, GAMES_PER_SEASON]) if playoff_stage == "" else "PLAYOFFS", my_w(), my_l()]
 	if not in_camp and drill_kind == "" and state in ["pre_snap", "play", "after_play"]:
-		hud_sub.text = "LEGENDS %d - %d %s   ·   Q%d   ·   Drive %d/%d   ·   %s" % [home_score, away_score,
-			opponent_name().split(" ")[1].to_upper(), int(cur.get("q", 1)), drive_num, DRIVES_PER_GAME, down_and_dist()]
+		hud_sub.text = "LEGENDS %d - %d %s   ·   %s   ·   Drive %d/%d   ·   %s" % [home_score, away_score,
+			opponent_name().split(" ")[1].to_upper(), period_name(), drive_num, DRIVES_PER_GAME, down_and_dist()]
 	hud_xp.max_value = xp_to_next()
 	hud_xp.value = xp
 	hud_xp_lbl.text = "  XP %d / %d" % [xp, xp_to_next()]
@@ -5598,10 +5637,19 @@ func init_season() -> void:
 		rng.seed = hash(String(nm) + str(season))
 		var col := Color.from_hsv(rng.randf(), rng.randf_range(0.5, 0.85), rng.randf_range(0.45, 0.9))
 		var star := "%s %s" % [STAR_FIRST[rng.randi_range(0, STAR_FIRST.size() - 1)], STAR_LAST[rng.randi_range(0, STAR_LAST.size() - 1)]]
-		league_teams.append({"name": nm, "color": col,
+		var tm := {"name": nm, "color": col,
 			"rating": float(lg["base"]) + rng.randf_range(-5.0, 8.0) + float(season - 1),
 			"w": 0, "l": 0, "pf": 0, "pa": 0, "you": false, "star": star,
-			"star_role": STAR_ROLES[rng.randi_range(0, STAR_ROLES.size() - 1)], "star_num": rng.randi_range(20, 99)})
+			"star_role": STAR_ROLES[rng.randi_range(0, STAR_ROLES.size() - 1)], "star_num": rng.randi_range(20, 99), "style": ""}
+		if TEAM_INFO.has(nm):
+			var ti: Dictionary = TEAM_INFO[nm]
+			tm["color"] = ti["col"]
+			tm["rating"] = float(lg["base"]) + float(ti["off"]) + rng.randf_range(-1.5, 1.5) + float(season - 1)
+			tm["star"] = ti["star"]
+			tm["star_role"] = ti["role"]
+			tm["star_num"] = ti["num"]
+			tm["style"] = ti["style"]
+		league_teams.append(tm)
 	# Round robin: everyone plays everyone once (team 0 is you)
 	schedule = []
 	var others := []
@@ -5777,6 +5825,44 @@ func apply_star() -> void:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	star_extras(target)
 
+
+
+func opp_style() -> String:
+	if in_camp or league_teams.is_empty():
+		return ""
+	return String((league_teams[opp_team_idx] as Dictionary).get("style", ""))
+
+
+## Silver League (and up) teams play a certain way. Applied on top of their rating.
+func apply_team_style() -> void:
+	var st := opp_style()
+	if st == "" or defenders.is_empty():
+		return
+	for d in defenders:
+		var role := String(d["role"])
+		match st:
+			"brutes":
+				d["tackle"] = float(d["tackle"]) + 15.0
+			"ballhawk":
+				if role == "CB" or role == "S":
+					d["read"] = float(d["read"]) + 15.0
+					d["spd"] = float(d["spd"]) + 0.3
+			"speed":
+				d["spd"] = float(d["spd"]) + 0.55
+			"blitz":
+				if role == "DL" or role == "LB":
+					d["delay"] = 0.05
+					d["spd"] = float(d["spd"]) + 0.4
+			"swarm":
+				d["read"] = float(d["read"]) + 12.0
+				d["spd"] = float(d["spd"]) + 0.25
+
+
+func style_line() -> String:
+	var st := opp_style()
+	if st == "" or not TEAM_STYLES.has(st):
+		return ""
+	return "STYLE: %s — %s\n" % [TEAM_STYLES[st]["name"], TEAM_STYLES[st]["desc"]]
 
 
 # ================================================================== league stats, leaders, history
@@ -6012,7 +6098,7 @@ var town_save_t := 0.0
 
 
 func save_game() -> void:
-	if state == "menu" or state == "career_over":
+	if state == "menu" or state == "career_over" or exhibition:
 		return
 	var data := {}
 	for k in SAVE_KEYS:
@@ -6044,7 +6130,7 @@ func menu_text() -> String:
 	else:
 		t += ""
 	t += "[1]  NEW CAREER\nA disgraced star. A one-year ban. One last shot at a legend."
-	t += "\n\n[2]  PLAY NOW\nSkip everything and go straight to a game on the field."
+	t += "\n\n[2]  PLAY NOW\nPick a league and go straight to a game on the field."
 	if not sv.is_empty():
 		t += "\n\n(Starting a new career overwrites your save.)"
 	return t
@@ -7034,7 +7120,7 @@ func update_stadium(real: float) -> void:
 		snow_fx.global_position = cp
 	if state in ["pre_snap", "play", "after_play", "game_over"] and not league_teams.is_empty():
 		var opp := String(opponent_name()).split(" ")
-		var txt := "LEGENDS  %d\n%s  %d\nQ%d" % [home_score, opp[opp.size() - 1].to_upper(), away_score, int(cur.get("q", 1))]
+		var txt := "LEGENDS  %d\n%s  %d\n%s" % [home_score, opp[opp.size() - 1].to_upper(), away_score, period_name()]
 		if drill_kind != "":
 			txt = "PROVING\nGROUNDS"
 		elif in_camp:
@@ -11241,7 +11327,8 @@ func make_lineman(jersey: Color, accent: Color, number: int, parent: Node3D = nu
 
 ## Straight onto the field: uses your saved career if there is one,
 ## otherwise a fresh running back (no intro, no town).
-func play_now() -> void:
+func play_now(lg: int = -1) -> void:
+	exhibition = false
 	var sv := save_info()
 	if not sv.is_empty():
 		for key in sv:
@@ -11249,6 +11336,11 @@ func play_now() -> void:
 				set(key, sv[key])
 	else:
 		start_career("RB")
+	if lg >= 0 and lg != league_idx:
+		# Exhibition in another league: a fresh season there, and nothing gets saved
+		exhibition = true
+		league_idx = lg
+		init_season()
 	in_camp = false
 	los_line.visible = true
 	center.hide()
@@ -11260,6 +11352,140 @@ func play_now() -> void:
 	anime_banner("PLAY NOW!", Color(1.0, 0.85, 0.2))
 	start_game()
 	update_hud()
+
+
+# ================================================================== PLAY NOW: league select
+
+var exhibition := false   # Play Now in a league other than your career's: don't save
+var lp_root: Control
+
+const LEAGUE_LOOK := [
+	{"col": Color(0.55, 0.58, 0.62), "tag": "ROOKIE", "blurb": "Where every legend starts. Slow, forgiving defenses."},
+	{"col": Color(0.78, 0.84, 0.95), "tag": "TOUGH", "blurb": "Fast, smart, hard-hitting. Every team has its own style."},
+	{"col": Color(1.0, 0.8, 0.3), "tag": "BRUTAL", "blurb": "The best in the land. Mistakes get punished."},
+	{"col": Color(0.85, 0.45, 1.0), "tag": "MYTHIC", "blurb": "Gods and monsters. Only true legends survive."},
+]
+
+
+func show_league_pick() -> void:
+	state = "league_pick"
+	center.hide()
+	close_league_pick()
+	var vp := get_viewport().get_visible_rect().size
+	lp_root = Control.new()
+	lp_root.size = vp
+	ui_layer.add_child(lp_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.06, 0.9)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lp_root.add_child(dim)
+	var title := ui_label("CHOOSE YOUR LEAGUE", 64, GOLD_TXT, italic_font, 14)
+	title.size = Vector2(vp.x, 90)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.position = Vector2(0, vp.y * 0.07)
+	lp_root.add_child(title)
+	var sub := ui_label("PLAY NOW  ·  click a league or press its number", 18, Color(0.75, 0.8, 0.95), null, 5)
+	sub.size = Vector2(vp.x, 30)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.position = Vector2(0, vp.y * 0.07 + 88)
+	lp_root.add_child(sub)
+	var sv := save_info()
+	var career_lg := int(sv.get("league_idx", -1)) if not sv.is_empty() else -1
+	var n := LEAGUES.size()
+	var cw := minf(300.0, (vp.x - 120.0) / float(n) - 24.0)
+	var ch := 380.0
+	var total := cw * n + 24.0 * (n - 1)
+	var x0 := (vp.x - total) * 0.5
+	var y0 := vp.y * 0.3
+	for i in n:
+		var lg: Dictionary = LEAGUES[i]
+		var look: Dictionary = LEAGUE_LOOK[i]
+		var lc: Color = look["col"]
+		var card := SlantBox.new()
+		card.size = Vector2(cw, ch)
+		card.position = Vector2(x0 + i * (cw + 24.0), y0)
+		card.c1 = Color(lc.r * 0.25, lc.g * 0.25, lc.b * 0.3, 0.95)
+		card.c2 = Color(0.02, 0.03, 0.08, 0.95)
+		card.border = lc
+		card.border_w = 3.0
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		lp_root.add_child(card)
+		var num := ui_label(str(i + 1), 72, lc, italic_font, 12)
+		num.position = Vector2(26, 6)
+		card.add_child(num)
+		var tag := ui_label(String(look["tag"]), 16, Color.BLACK, null, 0)
+		var tag_bg := ColorRect.new()
+		tag_bg.color = lc
+		tag_bg.size = Vector2(96, 24)
+		tag_bg.position = Vector2(cw - 120, 26)
+		tag_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(tag_bg)
+		tag.size = Vector2(96, 24)
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.position = Vector2(cw - 120, 27)
+		card.add_child(tag)
+		var nm := ui_label(String(lg["name"]).to_upper(), 30, Color.WHITE, italic_font, 8)
+		nm.position = Vector2(24, 100)
+		nm.size = Vector2(cw - 40, 40)
+		card.add_child(nm)
+		for pp in n:   # difficulty pips
+			var pip := ColorRect.new()
+			pip.color = lc if pp <= i else Color(1, 1, 1, 0.12)
+			pip.size = Vector2(30, 10)
+			pip.position = Vector2(26 + pp * 36, 150)
+			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(pip)
+		var bl := ui_label(String(look["blurb"]), 15, Color(0.85, 0.88, 0.95), null, 3)
+		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		bl.size = Vector2(cw - 48, 70)
+		bl.position = Vector2(24, 178)
+		card.add_child(bl)
+		var teams := ""
+		var tl: Array = lg["teams"]
+		for t in 4:
+			teams += String(tl[t]) + "\n"
+		teams += "+ %d more" % (tl.size() - 4)
+		var tlab := ui_label(teams, 13, Color(0.65, 0.7, 0.82), null, 3)
+		tlab.position = Vector2(24, 252)
+		card.add_child(tlab)
+		if i == career_lg:
+			var yours := ui_label("YOUR CAREER", 14, Color(0.4, 1.0, 0.5), null, 4)
+			yours.position = Vector2(24, ch - 30)
+			card.add_child(yours)
+		var idx := i
+		var on_click := func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				pick_league(idx)
+		card.gui_input.connect(on_click)
+		var on_enter := func() -> void:
+			card.glow = 1.0
+			card.queue_redraw()
+		var on_exit := func() -> void:
+			card.glow = 0.0
+			card.queue_redraw()
+		card.mouse_entered.connect(on_enter)
+		card.mouse_exited.connect(on_exit)
+	var foot := ui_label("A league other than your career's is an exhibition: nothing gets saved.     [Esc] Back", 15, Color(0.6, 0.65, 0.78), null, 4)
+	foot.size = Vector2(vp.x, 24)
+	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	foot.position = Vector2(0, y0 + ch + 36)
+	lp_root.add_child(foot)
+
+
+func close_league_pick() -> void:
+	if lp_root and is_instance_valid(lp_root):
+		lp_root.queue_free()
+	lp_root = null
+
+
+func pick_league(i: int) -> void:
+	if state != "league_pick":
+		return
+	close_league_pick()
+	play_now(i)
 
 
 # ================================================================== TOUCH vs BULLET passes
@@ -11699,9 +11925,9 @@ func update_ability_ui(vp: Vector2, in_play: bool) -> void:
 	ability_lbl.position = Vector2((vp.x - 760.0) * 0.5, vp.y - 86.0)
 
 
-# ================================================================== DRIVES (2 per half, you play every snap)
+# ================================================================== DRIVES (1 per half, you play every snap)
 
-const DRIVES_PER_GAME := 4
+const DRIVES_PER_GAME := 2
 var drive_num := 1
 var drive_play := 0
 
@@ -11709,11 +11935,16 @@ var drive_play := 0
 func drive_start_moment() -> Dictionary:
 	quarter_clock = QUARTER_SECS
 	blink_left = blink_charges()   # Blink refreshes every drive
-	var q := drive_num   # drive 1 = Q1 ... drive 4 = Q4
-	var names := ["1st Quarter", "2nd Quarter", "3rd Quarter", "4th Quarter"]
-	return {"title": "%s — Drive %d" % [names[clampi(q - 1, 0, 3)], drive_num], "down": 1, "dist": FIRST_DOWN_YDS,
+	var q := 2 if drive_num <= 1 else 4   # drive 1 = 1st half, drive 2 = 2nd half (counts as the 4th quarter for clutch perks)
+	var names := ["1st Half", "2nd Half"]
+	return {"title": "%s — Drive %d" % [names[clampi(drive_num - 1, 0, 1)], drive_num], "down": 1, "dist": FIRST_DOWN_YDS,
 		"ball": 25, "goal": "first_down", "q": q,
 		"challenge": NO_QUEST}
+
+
+## "1ST HALF" / "2ND HALF" for the scoreboards.
+func period_name() -> String:
+	return "1ST HALF" if int(cur.get("q", 1)) <= 2 else "2ND HALF"
 
 
 ## After each snap: move the chains, or end the drive (TD, pick, turnover on downs).
@@ -11770,7 +12001,7 @@ func drive_advance() -> void:
 			sim_lines.append("Intercepted. Drive over.")
 		"downs", "time":
 			if result == "time":
-				sim_lines.append("TIME! The quarter ran out.")
+				sim_lines.append("TIME! The half ran out.")
 			if new_ball >= 60:
 				# In range: the kicker bails you out (or doesn't)
 				var make := clampf(0.95 - (100 - new_ball) * 0.008, 0.45, 0.92)
@@ -11787,7 +12018,7 @@ func drive_advance() -> void:
 	if drive_num > DRIVES_PER_GAME:
 		finish_game()
 		return
-	if drive_num == 3:
+	if drive_num == 2:
 		sim_lines.append("\n— HALFTIME —  LEGENDS %d, %s %d" % [home_score, opp.to_upper(), away_score])
 	drive_play = 0
 	moments.append(drive_start_moment())
@@ -11873,8 +12104,8 @@ func update_score_bug() -> void:
 	var clock_col := "#ff6b5a" if low_time else "#ffffff"
 	var dd := down_and_dist()
 	var gold_hex := "#ffd84d"
-	bug_lbl.text = "[center][b]LEGENDS %d[/b]  [color=#8a93a8]–[/color]  [b]%d %s[/b]     [color=#8a93a8]|[/color]     Q%d  [color=%s][b]%s[/b][/color]     [color=#8a93a8]|[/color]     [color=%s][b]%s[/b][/color]     [color=#8a93a8]|[/color]     Ball on %s     [color=#8a93a8]|[/color]     Drive %d/%d[/center]" % [
-		home_score, away_score, opp, int(cur.get("q", 1)), clock_col, clock_text(), gold_hex, dd.to_upper(), ball_spot().to_upper(), drive_num, DRIVES_PER_GAME]
+	bug_lbl.text = "[center][b]LEGENDS %d[/b]  [color=#8a93a8]–[/color]  [b]%d %s[/b]     [color=#8a93a8]|[/color]     %s  [color=%s][b]%s[/b][/color]     [color=#8a93a8]|[/color]     [color=%s][b]%s[/b][/color]     [color=#8a93a8]|[/color]     Ball on %s     [color=#8a93a8]|[/color]     Drive %d/%d[/center]" % [
+		home_score, away_score, opp, period_name(), clock_col, clock_text(), gold_hex, dd.to_upper(), ball_spot().to_upper(), drive_num, DRIVES_PER_GAME]
 	var vp := get_viewport().get_visible_rect().size
 	bug_panel.reset_size()
 	bug_panel.position = Vector2((vp.x - bug_panel.size.x) * 0.5, 10.0)
@@ -12897,8 +13128,7 @@ func update_game_ui(_delta: float) -> void:
 	sb_away_score.text = str(away_score)
 	sb_away_name.text = opponent_name().to_upper()
 	sb_home_name.text = "HEARTHFIELD LEGENDS"
-	var qn := ["1ST", "2ND", "3RD", "4TH"]
-	sb_clock.text = "%s   %s" % [qn[clampi(int(cur.get("q", 1)) - 1, 0, 3)], clock_text()]
+	sb_clock.text = "%s   %s" % [period_name(), clock_text()]
 	sb_clock.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4) if quarter_clock <= 60.0 else Color.WHITE)
 	sb_dd.text = down_and_dist()
 	# ---- player card
@@ -13848,7 +14078,8 @@ func coverage_skill() -> float:
 	for slot in ["WR1", "WR2", "TE"]:
 		mates += float(mate_level(lineup[slot]))
 	mates = (mates / 3.0 - 1.0) / float(MAX_MATE_LEVEL - 1)
-	return clampf(raw + 0.12 - 0.22 * qb - 0.15 * mates, 0.0, 1.0)
+	var style_bonus := 0.12 if opp_style() == "ballhawk" else (0.05 if opp_style() == "swarm" else 0.0)
+	return clampf(raw + 0.12 + style_bonus - 0.22 * qb - 0.15 * mates, 0.0, 1.0)
 
 
 ## After his route, a receiver keeps hunting for open grass: every second or so he

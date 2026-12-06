@@ -17,7 +17,7 @@ a coach who believes in him, a dog named Goku, and a question nobody can answer:
 - **Arcade 8-on-8 football**: 3 linemen, QB, RB, 2 WRs and a TE vs. a full defense
 - **Play as a Running Back or a Quarterback**, chosen in the opening cutscene
 - **Blitz-style playbook**: six drawn play cards before every snap, with defensive looks to read
-- **Real drives**: 2 drives per half, 30 yards for a first down, a live game clock
+- **Real drives**: 2 drives a game (one per half), 30 yards for a first down, a live game clock
 - **Moves and magic**:
   - Spin and truck
   - Blink Step, Shockwave and Haste on cooldowns
@@ -59,8 +59,8 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Action | Key |
 |---|---|
 | Move | **W A S D** or arrow keys |
-| Spin move | **;** |
-| Truck stick | **[** (time it right before contact) |
+| Spin move | **1** while running (or ;) |
+| Truck stick | **2** while running (or [) — time it right before contact |
 | Blink Step / Shockwave / Haste | **5 / 6 / 7** |
 | Ultimate | **9** (or F / Q) when the gauge is full |
 | Taunt | **8** |
