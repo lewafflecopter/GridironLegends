@@ -1507,7 +1507,28 @@ func setup_moment() -> void:
 		open_book()   # situation + play cards on one screen
 
 
+const SNAP_DELAY := 0.5   # seconds between calling the play and the snap
+var snap_pending := false
+
+
+## Play picked: close the book, show the call, snap half a second later.
+func queue_snap() -> void:
+	if snap_pending:
+		return
+	snap_pending = true
+	close_book()
+	if play_call != "":
+		anime_banner(String(play_card.get("name", play_call)).to_upper(), Color(1.0, 0.85, 0.3))
+	var go := func() -> void:
+		if snap_pending and state == "pre_snap":
+			snap()
+		snap_pending = false
+	get_tree().create_timer(SNAP_DELAY, true, false, true).timeout.connect(go)
+
+
 func snap() -> void:
+	snap_pending = false
+	ult_used_play = false
 	close_book()
 	replay_frames.clear()
 	rec_accum = 1.0
@@ -1839,12 +1860,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match state:
 		"pre_snap":
+			if snap_pending:
+				return
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
 				if playcall_active() and cur_look != "" and not book_open:
 					open_book()
+				elif book_open:
+					queue_snap()   # with the book open, Enter = let the coach call it
 				else:
-					snap()   # with the book open, Enter = let the coach call it
+					snap()
 		"play":
+			if ult_freeze:
+				return   # frozen for the ultimate cutaway
 			if career_pos == "QB" and pass_state == "qb_pocket" and k >= KEY_1 and k <= KEY_4:
 				start_throw_charge(k - KEY_1 + 1)
 				return
@@ -3033,6 +3060,9 @@ func has_perk(id: String) -> bool:
 
 ## Freeze-frame + white flash: makes big hits feel like an anime impact frame.
 func impact(dur: float) -> void:
+	if ult_freeze:
+		flash_rect.color.a = 0.45
+		return
 	Engine.time_scale = 0.06
 	flash_rect.color.a = 0.45
 	speed_amt = 1.0
@@ -3040,6 +3070,8 @@ func impact(dur: float) -> void:
 
 
 func _end_hitstop() -> void:
+	if ult_freeze:
+		return
 	Engine.time_scale = 1.0
 
 
@@ -3340,6 +3372,12 @@ func refresh_tags() -> void:
 			tag.modulate = Color(1.0, 0.9, 0.3) if can else Color.WHITE
 
 
+# Daytime brightness (lower = darker). Night games use their own values.
+const DAY_SUN := 1.0
+const DAY_AMBIENT := 0.45
+const DAY_EXPOSURE := 0.82
+
+
 func set_town_lighting(on: bool) -> void:
 	if on:
 		sun.rotation_degrees = Vector3(-18, 70, 0)
@@ -3350,7 +3388,7 @@ func set_town_lighting(on: bool) -> void:
 	else:
 		sun.rotation_degrees = Vector3(-52, -35, 0)
 		sun.light_color = Color.WHITE
-		sun.light_energy = 1.25
+		sun.light_energy = DAY_SUN
 		(world_env.sky.sky_material as ProceduralSkyMaterial).sky_horizon_color = Color(0.7, 0.88, 1.0)
 		(world_env.sky.sky_material as ProceduralSkyMaterial).sky_top_color = Color(0.1, 0.38, 0.95)
 
@@ -6285,7 +6323,9 @@ func features_process(delta: float) -> void:
 	crowd_hype = maxf(crowd_hype - real * 0.25, 0.15 if state in ["play", "pre_snap", "after_play"] else 0.05)
 	if crowd_mat:
 		crowd_mat.set_shader_parameter("hype", crowd_hype)
-	if slowmo_t > 0.0:
+	if ult_freeze:
+		Engine.time_scale = 0.0   # nothing else gets to unfreeze the ultimate cutaway
+	elif slowmo_t > 0.0:
 		slowmo_t -= real
 		if slowmo_t <= 0.0:
 			Engine.time_scale = 1.0
@@ -6520,6 +6560,8 @@ func after_spawn() -> void:
 
 var ult := 0.0
 var ult_timer := 0.0
+var ult_used_play := false   # fired the ultimate this play: gauge stays empty until the next snap
+var ult_freeze := false      # the ultimate cutaway has the whole game frozen
 var ult_bar: ProgressBar
 var ult_label: Label
 var cutin: Control
@@ -6533,8 +6575,8 @@ func ult_name() -> String:
 
 
 func ult_add(n: float) -> void:
-	if drill_kind != "" or ult_timer > 0.0:
-		return
+	if drill_kind != "" or ult_timer > 0.0 or ult_used_play:
+		return   # no refilling during the play you fired it
 	var was := ult
 	if bond_perks.has("rosa5"):
 		n *= 1.15
@@ -6547,6 +6589,7 @@ func try_ult() -> void:
 	if ult < 100.0 or ult_timer > 0.0:
 		return
 	ult = 0.0
+	ult_used_play = true
 	ult_timer = 4.0 if career_pos == "QB" else 3.2
 	ult_cutaway(ult_name())
 	crowd_hype = 1.0
@@ -7073,10 +7116,12 @@ func apply_atmosphere() -> void:
 		world_env.ambient_light_energy = 0.35
 		world_env.glow_intensity = 1.0
 		world_env.glow_bloom = 0.15
+		world_env.tonemap_exposure = 1.05
 	else:
-		world_env.ambient_light_energy = 0.7
-		world_env.glow_intensity = 0.6
-		world_env.glow_bloom = 0.08
+		world_env.ambient_light_energy = DAY_AMBIENT
+		world_env.glow_intensity = 0.45
+		world_env.glow_bloom = 0.04
+		world_env.tonemap_exposure = DAY_EXPOSURE
 	if game_weather == "rain" or game_weather == "snow":
 		world_env.fog_enabled = true
 		world_env.fog_light_color = Color(0.5, 0.55, 0.62) if not night_game else Color(0.12, 0.13, 0.18)
@@ -7103,7 +7148,8 @@ func atmosphere_off() -> void:
 		(sl as SpotLight3D).visible = false
 	panel_mat.emission_energy_multiplier = 0.2
 	world_env.fog_enabled = false
-	world_env.ambient_light_energy = 0.7
+	world_env.ambient_light_energy = DAY_AMBIENT
+	world_env.tonemap_exposure = DAY_EXPOSURE
 	field_mat.roughness = 0.95
 	field_mat.albedo_color = Color.WHITE
 	grass_weather()
@@ -8053,9 +8099,11 @@ func features_input(k: int) -> bool:
 		return true
 	match state:
 		"pre_snap":
+			if snap_pending:
+				return true   # play is called, waiting for the snap
 			if k >= KEY_1 and k <= KEY_6 and cur_look != "" and book_open:
 				choose_play(k - KEY_1)
-				snap()
+				queue_snap()
 				return true
 		"cutscene":
 			cutscene_input(k)
@@ -10802,7 +10850,7 @@ func upgrade_graphics() -> void:
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	# Richer lighting: indirect light bounce, softer AO, filmic ACES tonemapping
 	world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	world_env.tonemap_exposure = 1.05
+	world_env.tonemap_exposure = 1.05 if night_game else DAY_EXPOSURE
 	world_env.tonemap_white = 6.0
 	world_env.ssao_enabled = true
 	world_env.ssao_radius = 1.4
@@ -10811,7 +10859,7 @@ func upgrade_graphics() -> void:
 		world_env.ssil_enabled = true
 		world_env.ssil_intensity = 0.8
 	world_env.adjustment_saturation = 1.18
-	world_env.adjustment_contrast = 1.06
+	world_env.adjustment_contrast = 1.12
 	world_env.glow_hdr_threshold = 0.9
 	# Soft shadows
 	sun.shadow_blur = 1.5
@@ -10885,7 +10933,7 @@ func update_graphics() -> void:
 func restore_adjustments() -> void:
 	world_env.adjustment_enabled = true
 	world_env.adjustment_saturation = 1.18
-	world_env.adjustment_contrast = 1.06
+	world_env.adjustment_contrast = 1.12
 
 
 ## An "animation" that just holds the model's own sculpted stance (used as Idle).
@@ -11555,6 +11603,8 @@ func update_throw_charge(delta: float) -> void:
 	if pass_state != "qb_pocket" or state != "play":
 		cancel_throw_charge()   # sacked or the play ended mid wind-up
 		return
+	if ult_freeze:
+		return   # hold the wind-up while the game is frozen
 	charge_t += delta / maxf(Engine.time_scale, 0.01)
 	var p := clampf(charge_t / CHARGE_FULL, 0.0, 1.0)
 	power_bar.value = p
@@ -13308,6 +13358,15 @@ func ult_cutaway(skill: String) -> void:
 	cutin.show()
 	# Animate: bands sweep in, text slams, hold, everything flies out
 	Engine.time_scale = 0.0   # full freeze: nothing moves while the cutaway covers the field
+	ult_freeze = true
+	slowmo_t = 0.0
+	var safety := func() -> void:   # never leave the game stuck frozen
+		if ult_freeze:
+			ult_freeze = false
+			Engine.time_scale = 1.0
+			cutin.hide()
+			cutin.modulate.a = 1.0
+	get_tree().create_timer(3.0, true, false, true).timeout.connect(safety)
 	band.position.x = -vp.x * 1.8
 	strip.position.x = vp.x * 1.2
 	face.position.x = -fs * 1.2
@@ -13327,6 +13386,7 @@ func ult_cutaway(skill: String) -> void:
 	tw.tween_property(face, "position:x", -fs * 0.08, 1.1).set_delay(0.3)
 	var resume := func() -> void:
 		flash_rect.color = Color(1.0, 0.95, 0.7, 0.8)
+		ult_freeze = false
 		Engine.time_scale = 1.0
 	var finish := func() -> void:
 		cutin.hide()
@@ -13336,7 +13396,7 @@ func ult_cutaway(skill: String) -> void:
 	tw.chain().tween_callback(finish)
 	tw.chain().tween_callback(resume)
 	play_sfx("roar", 0.0, -2.0)
-	impact(0.1)
+	flash_rect.color.a = 0.45
 
 
 # ================================================================== BALL HOLDER, COOLDOWNS, ABILITY BAR
