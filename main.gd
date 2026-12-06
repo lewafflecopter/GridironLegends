@@ -1941,6 +1941,7 @@ func _process(delta: float) -> void:
 		var l: Label3D = p["node"]
 		l.position.y += delta * 1.3
 		l.modulate.a = clampf(float(p["t"]), 0.0, 1.0)
+		l.scale = l.scale.lerp(Vector3.ONE, clampf(delta * 10.0, 0.0, 1.0))
 		if float(p["t"]) <= 0.0:
 			l.queue_free()
 	popups = popups.filter(func(p): return float(p["t"]) > 0.0)
@@ -2942,6 +2943,27 @@ func refresh_center() -> void:
 
 
 func popup(at: Vector2, text: String, c: Color, height: float = 2.7) -> void:
+	# Anti-spam: the same text again (ability mashing) refreshes the one already showing
+	for p in popups:
+		var pl: Label3D = p["node"]
+		if is_instance_valid(pl) and pl.text == text and float(p["t"]) > 0.25:
+			pl.position = Vector3(at.x, height, at.y)
+			pl.modulate = c
+			p["t"] = 1.2
+			pl.scale = Vector3.ONE * 1.25
+			return
+	# Different text close by: stack it above instead of on top
+	var lift := 0.0
+	for p in popups:
+		var pl2: Label3D = p["node"]
+		if is_instance_valid(pl2) and float(p["t"]) > 0.6 and Vector2(pl2.position.x, pl2.position.z).distance_to(at) < 2.0:
+			lift = maxf(lift, pl2.position.y - height + 0.75)
+	height += lift
+	# Never more than 4 on screen: the oldest goes first
+	while popups.size() >= 4:
+		var old: Dictionary = popups.pop_front()
+		if is_instance_valid(old["node"]):
+			(old["node"] as Node).queue_free()
 	var l := Label3D.new()
 	l.text = text
 	l.font_size = 96
@@ -16212,7 +16234,9 @@ func update_ability_bar(vp: Vector2, t: float) -> void:
 				a.visible = career_pos == "RB"
 				var kcd: float = ab_cd.get("ki", 0.0)
 				if ki_charging:
-					a.note = "CHARGE"
+					a.note = "AIM"
+				elif kcd <= 0.0 and rank("spirit_cannon") > 0 and not ki_beam_used:
+					a.note = "HOLD"
 				elif kcd > 0.0:
 					a.frac = kcd / float(ABILITY_CD["ki"])
 					a.secs = kcd
@@ -18471,7 +18495,7 @@ func ki_sphere(r: float, c: Color, a: float) -> MeshInstance3D:
 
 
 func ki_range() -> float:
-	return 7.0 + 1.5 * rank("ki_control")
+	return 5.0 + 1.0 * rank("ki_control")
 
 
 func ki_size() -> float:
@@ -18517,7 +18541,6 @@ func cast_ki() -> void:
 	ki_fire_shot(dir)
 	for i in range(1, n):
 		ki_queue.append({"t": 0.11 * i, "ang": (0.16 if i % 2 == 1 else -0.16) * ceil(i / 2.0)})
-	popup(pos, ["HAA!", "KI BLAST!", "HAAA!"].pick_random() if n == 1 else "KI VOLLEY!", KI_GOLD)
 	if rank("super_aura") > 0:
 		ki_aura_t = 1.5
 		ki_build_aura()
@@ -18584,7 +18607,7 @@ func ki_fire_shot(dir: Vector2) -> void:
 	lt.light_energy = 3.5
 	lt.omni_range = 4.5
 	root.add_child(lt)
-	var spd := 20.0 * (1.0 + 0.2 * rank("ki_focus"))
+	var spd := 15.0 * (1.0 + 0.15 * rank("ki_focus"))
 	ki_shots.append({"root": root, "shell": shell, "halo": halo, "ring": ring, "ring2": ring2, "light": lt,
 		"pos": pos + dir * 0.55, "dir": dir, "spd": spd, "dist": 0.0, "t": 0.0, "hits": {}, "pierce": rank("ki_pierce"), "sz": sz,
 		"target": ki_volley_target()})
@@ -18631,7 +18654,7 @@ func update_ki(delta: float) -> void:
 		if tg >= 0:
 			var to: Vector2 = ((defenders[tg] as Dictionary)["pos"] as Vector2) - (s["pos"] as Vector2)
 			if to.length() > 0.05:
-				var hk := 9.0 + 4.0 * rank("ki_focus")
+				var hk := 3.5 + 2.0 * rank("ki_focus")   # it can still miss a defender who cuts hard
 				dir = dir.slerp(to.normalized(), clampf(hk * delta, 0.0, 1.0)).normalized()
 				s["dir"] = dir
 		var step := float(s["spd"]) * delta
@@ -18666,7 +18689,7 @@ func update_ki(delta: float) -> void:
 				if (s["hits"] as Dictionary).size() > int(s["pierce"]):
 					s["dist"] = 999.0
 				break
-		if float(s["dist"]) >= ki_range() + 3.0:   # a little extra so it can curve to its target
+		if float(s["dist"]) >= ki_range() + 1.5:   # a little extra so it can curve to its target
 			if not hit_any and float(s["dist"]) < 900.0:
 				ki_explode(p, dir, sz * 0.6, 0.5)   # fizzles out in a small pop
 			root.queue_free()
@@ -18757,9 +18780,9 @@ func ki_explode(p: Vector2, dir: Vector2, sz: float, power: float) -> void:
 
 ## Blow a defender off his feet (and, with Ki Power, everyone around him).
 func ki_knock(d: Dictionary, dir: Vector2, power: float) -> void:
-	var down := 1.1 + 0.3 * rank("ki_power")
+	var down := 0.55 + 0.15 * rank("ki_power")   # a stagger, not a long knockdown
 	var victims: Array = [d]
-	var splash := 0.6 * rank("ki_power")
+	var splash := 0.4 * rank("ki_power")
 	if splash > 0.0:
 		for o in defenders:
 			if o != d and (o["pos"] as Vector2).distance_to(d["pos"]) < splash + 0.5:
@@ -18768,10 +18791,11 @@ func ki_knock(d: Dictionary, dir: Vector2, power: float) -> void:
 		var away: Vector2 = ((v["pos"] as Vector2) - pos).normalized()
 		v["blocked"] = 0.0
 		v["stun"] = maxf(float(v["stun"]), down * power)
-		v["kb"] = (dir * 0.7 + away * 0.3).normalized() * 9.0 * power
-		v["air_v"] = 5.0 * power
-		v["air_h"] = 0.01
-	ult_add(4.0)
+		v["kb"] = (dir * 0.7 + away * 0.3).normalized() * 5.0 * power
+		if power > 1.0 or rank("ki_power") >= 3:
+			v["air_v"] = 4.0 * power   # only big hits launch him off his feet
+			v["air_h"] = 0.01
+	ult_add(2.0)
 	crowd_hype = minf(crowd_hype + 0.15, 1.0)
 	if victims.size() > 1:
 		popup(d["pos"], "KI BLAST x%d!" % victims.size(), KI_GOLD)
@@ -18826,66 +18850,176 @@ func ki_update_aura() -> void:
 			Vector3(0, randf_range(3.0, 6.0), 0), 0.35, 0.0, 0.0, 0.0)
 
 
-# ---- SPIRIT CANNON: hold to charge (slow motion, swelling orb, rising hum), release to fire
+# ---- SPIRIT CANNON: HOLD 4. The game PAUSES while you charge; steer the aim with WASD /
+# arrows (a glowing path shows the beam's lane and who's in it). Release 4 to fire.
+# A quick tap (under 0.35s) just fires a normal Ki Blast.
+const KI_BEAM_LEN := 24.0
+const KI_BEAM_W := 1.3
+var ki_aim_dir := Vector2(1, 0)
+var ki_charge_ms := 0
+var ki_aim_root: Node3D
+var ki_aim_ui: Control
+
+
+func ki_key_held() -> bool:
+	return Input.is_physical_key_pressed(KEY_4) or Input.is_physical_key_pressed(KEY_KP_4)
+
+
 func ki_start_charge() -> void:
 	ki_charging = true
 	ki_charge_t = 0.0
-	Engine.time_scale = 0.35
+	ki_charge_ms = Time.get_ticks_msec()
+	ki_aim_dir = ki_aim()
+	# full pause (same guard as the ultimate, so nothing else unpauses it)
+	Engine.time_scale = 0.0
+	ult_freeze = true
+	var safety := func() -> void:
+		if ki_charging:
+			ki_end_charge(false)
+	get_tree().create_timer(6.0, true, false, true).timeout.connect(safety)
 	ki_build_aura()
 	ki_charge_node = Node3D.new()
 	add_child(ki_charge_node)
-	var core := ki_sphere(0.2, KI_CORE, 1.0)
-	ki_charge_node.add_child(core)
-	var shell := ki_sphere(0.36, KI_BLUE, 0.6)
-	ki_charge_node.add_child(shell)
-	var halo := ki_sphere(0.6, Color(0.6, 0.85, 1.0), 0.25)
-	ki_charge_node.add_child(halo)
+	ki_charge_node.add_child(ki_sphere(0.2, KI_CORE, 1.0))
+	ki_charge_node.add_child(ki_sphere(0.36, KI_BLUE, 0.6))
+	ki_charge_node.add_child(ki_sphere(0.6, Color(0.6, 0.85, 1.0), 0.25))
 	var lt := OmniLight3D.new()
 	lt.light_color = KI_BLUE
 	lt.light_energy = 3.0
 	lt.omni_range = 5.0
 	ki_charge_node.add_child(lt)
 	play_sfx("ki_charge", 0.0, -2.0)
-	popup(pos, "CHARGING...", KI_BLUE)
 
 
 func ki_charge_process() -> void:
-	var real := get_process_delta_time() / maxf(Engine.time_scale, 0.01)
-	ki_charge_t += real
-	var held := Input.is_physical_key_pressed(KEY_4) and state == "play"
-	var dir := ki_aim()
+	ki_charge_t = float(Time.get_ticks_msec() - ki_charge_ms) / 1000.0
 	var k := clampf(ki_charge_t / 1.0, 0.0, 1.0)
+	# Aim: steer with WASD / arrows while paused
+	var inp := read_move_input()
+	if inp.length() > 0.2:
+		ki_aim_dir = ki_aim_dir.slerp(inp.normalized(), 0.18).normalized()
+	if ki_charge_t > 0.35:
+		ki_show_aim(k)
 	if ki_charge_node and is_instance_valid(ki_charge_node):
-		ki_charge_node.position = hand_point(dir) + Vector3(0, 0.1, 0)
+		ki_charge_node.position = hand_point(ki_aim_dir) + Vector3(0, 0.1, 0)
 		var sc := 0.4 + 1.6 * k
+		var tn := float(Time.get_ticks_msec()) / 1000.0
 		for i in ki_charge_node.get_child_count():
 			var c := ki_charge_node.get_child(i)
 			if c is MeshInstance3D:
-				(c as Node3D).scale = Vector3.ONE * sc * (1.0 + 0.15 * sin(ki_charge_t * (40.0 + i * 9.0)))
-		# energy streaks sucked into the orb
-		if randf() < 0.8:
-			var bm := BoxMesh.new()
-			bm.size = Vector3(0.03, 0.03, 0.4)
-			var a := randf() * TAU
-			var from := ki_charge_node.position + Vector3(cos(a) * 2.2, randf_range(-1.0, 1.4), sin(a) * 2.2)
-			spawn_fx(bm, fx_mat(KI_BLUE if randf() < 0.5 else KI_CORE, true), from, (ki_charge_node.position - from) * 5.0, 0.2, 0.0, 0.0, 0.0)
-	cam_shake = maxf(cam_shake, 0.06 * k)
-	if not held or ki_charge_t >= 1.4:
-		ki_charging = false
-		Engine.time_scale = 1.0
-		if ki_charge_node and is_instance_valid(ki_charge_node):
-			ki_charge_node.queue_free()
-		ki_charge_node = null
-		ab_cd["ki"] = ABILITY_CD["ki"]
-		if ki_charge_t >= 0.55 and state == "play":
-			fire_spirit_cannon(dir)
-		elif state == "play":
-			cast_ki()
+				(c as Node3D).scale = Vector3.ONE * sc * (1.0 + 0.15 * sin(tn * (40.0 + i * 9.0)))
+	if not ki_key_held() or state != "play":
+		ki_end_charge(state == "play")
+
+
+func ki_end_charge(fire: bool) -> void:
+	if not ki_charging:
+		return
+	ki_charging = false
+	ult_freeze = false
+	Engine.time_scale = 1.0
+	if ki_charge_node and is_instance_valid(ki_charge_node):
+		ki_charge_node.queue_free()
+	ki_charge_node = null
+	ki_hide_aim()
+	ab_cd["ki"] = ABILITY_CD["ki"]
+	if not fire:
+		return
+	if ki_charge_t >= 0.35:
+		fire_spirit_cannon(ki_aim_dir)
+	else:
+		cast_ki()
+
+
+## The aiming path: a glowing lane on the turf, a bright center line, an arrow head,
+## defenders in the lane light up, and an on-screen prompt.
+func ki_show_aim(k: float) -> void:
+	if ki_aim_root == null or not is_instance_valid(ki_aim_root):
+		ki_aim_root = Node3D.new()
+		add_child(ki_aim_root)
+		var lane := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(KI_BEAM_LEN, 0.02, KI_BEAM_W * 2.0)
+		lane.mesh = bm
+		lane.material_override = ki_mat(KI_BLUE, 0.22)
+		lane.position = Vector3(KI_BEAM_LEN * 0.5, 0.05, 0)
+		lane.name = "lane"
+		ki_aim_root.add_child(lane)
+		var line := MeshInstance3D.new()
+		var lm := BoxMesh.new()
+		lm.size = Vector3(KI_BEAM_LEN, 0.03, 0.12)
+		line.mesh = lm
+		line.material_override = ki_mat(KI_CORE, 0.85)
+		line.position = Vector3(KI_BEAM_LEN * 0.5, 0.07, 0)
+		ki_aim_root.add_child(line)
+		var head := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(1.2, 1.4, 0.04)
+		head.mesh = pm
+		head.material_override = ki_mat(KI_CORE, 0.9)
+		head.rotation = Vector3(-PI * 0.5, 0, -PI * 0.5)
+		head.position = Vector3(KI_BEAM_LEN + 0.5, 0.08, 0)
+		ki_aim_root.add_child(head)
+		ki_aim_ui = Control.new()
+		ki_aim_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var vp := get_viewport().get_visible_rect().size
+		ki_aim_ui.size = vp
+		ui_layer.add_child(ki_aim_ui)
+		for bar_y in [0.0, vp.y - vp.y * 0.08]:
+			var bar := ColorRect.new()
+			bar.color = Color(0, 0, 0, 0.85)
+			bar.size = Vector2(vp.x, vp.y * 0.08)
+			bar.position = Vector2(0, bar_y)
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ki_aim_ui.add_child(bar)
+		var t1 := ui_label("SPIRIT CANNON", 46, KI_BLUE.lerp(Color.WHITE, 0.4), italic_font, 10)
+		t1.position = Vector2(vp.x * 0.5 - 200, vp.y * 0.1)
+		t1.size = Vector2(400, 60)
+		t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ki_aim_ui.add_child(t1)
+		var t2 := ui_label("AIM:  WASD / ARROWS        FIRE:  RELEASE  4", 20, Color.WHITE, head_font, 5)
+		t2.position = Vector2(vp.x * 0.5 - 300, vp.y * 0.1 + 58)
+		t2.size = Vector2(600, 30)
+		t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ki_aim_ui.add_child(t2)
+	ki_aim_root.position = Vector3(pos.x + ki_aim_dir.x * 0.6, 0.0, pos.y + ki_aim_dir.y * 0.6)
+	ki_aim_root.rotation.y = -atan2(ki_aim_dir.y, ki_aim_dir.x)
+	var tn := float(Time.get_ticks_msec()) / 1000.0
+	var lane_n := ki_aim_root.get_node_or_null("lane") as MeshInstance3D
+	if lane_n:
+		(lane_n.material_override as StandardMaterial3D).albedo_color.a = 0.15 + 0.12 * k + 0.05 * sin(tn * 8.0)
+	# light up who's in the lane
+	var start := pos + ki_aim_dir * 0.6
+	for d in defenders:
+		var rel: Vector2 = (d["pos"] as Vector2) - start
+		var along := rel.dot(ki_aim_dir)
+		var inside := along > -0.5 and along < KI_BEAM_LEN and absf(rel.cross(ki_aim_dir)) < KI_BEAM_W
+		var fig: Dictionary = d["fig"]
+		if fig.has("root"):
+			(fig["root"] as Node3D).scale = Vector3.ONE * (1.08 if inside else 1.0)
+		if inside and randf() < 0.35:
+			var bm2 := BoxMesh.new()
+			bm2.size = Vector3(0.05, 0.35, 0.05)
+			var dp: Vector2 = d["pos"]
+			spawn_fx(bm2, fx_mat(KI_BLUE, true), Vector3(dp.x + randf_range(-0.3, 0.3), 2.1, dp.y + randf_range(-0.3, 0.3)), Vector3.ZERO, 0.1, 0.0, 0.0, 0.0)
+
+
+func ki_hide_aim() -> void:
+	if ki_aim_root and is_instance_valid(ki_aim_root):
+		ki_aim_root.queue_free()
+	ki_aim_root = null
+	if ki_aim_ui and is_instance_valid(ki_aim_ui):
+		ki_aim_ui.queue_free()
+	ki_aim_ui = null
+	for d in defenders:
+		var fig: Dictionary = d["fig"]
+		if fig.has("root"):
+			(fig["root"] as Node3D).scale = Vector3.ONE
 
 
 func fire_spirit_cannon(dir: Vector2) -> void:
 	ki_beam_used = true
-	var length := 26.0
+	var length := KI_BEAM_LEN
 	var start := pos + dir * 0.6
 	var mid := start + dir * length * 0.5
 	var root := Node3D.new()
@@ -18921,9 +19055,9 @@ func fire_spirit_cannon(dir: Vector2) -> void:
 		var rel: Vector2 = (d["pos"] as Vector2) - start
 		var along := rel.dot(dir)
 		var side := absf(rel.cross(dir))
-		if along > -0.5 and along < length and side < 1.7:
+		if along > -0.5 and along < length and side < 1.3:
 			d["blocked"] = 0.0
-			d["stun"] = 2.4
+			d["stun"] = 1.6
 			d["kb"] = (dir * 0.8 + Vector2(-dir.y, dir.x) * signf(rel.cross(dir)) * -0.6).normalized() * 15.0
 			d["air_v"] = 9.0
 			d["air_h"] = 0.01
