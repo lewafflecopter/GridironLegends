@@ -62,14 +62,17 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Show / hide controls | **H** |
 | Spin move | **1** while running (or ;) |
 | Truck stick | **2** while running (or [) — time it right before contact |
+| Ki Blast (RB) | **4** (hold for Spirit Cannon once unlocked: game pauses, aim with WASD, release to fire) |
 | Blink Step / Shockwave / Haste | **5 / 6 / 7** |
 | Ultimate | **9** (or F / Q) when the gauge is full |
 | Taunt | **8** |
 | Call a play | **1–6** on the playbook screen (Enter = coach calls it) |
 | Number keys | Top row or numpad both work |
 | Throw (QB) | **1–4** (tap = lob, hold = bullet) |
+| Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Once per drive. Practice it in **[6] Field General Lab** on the main menu. |
 | Camera | **C** |
 | Snap / Continue | **Enter** |
+| Settings / Save & Exit | **Esc** (menu, map, between plays) |
 | Team / Stats / Build / Skill tree | **M / K / P / T** |
 | In town: talk / pet Goku / bonds | **E / F / B** |
 

@@ -1117,7 +1117,7 @@ func start_game() -> void:
 	game_stats = {}
 	sim_lines = []
 	last_play = {}
-	if not in_camp:
+	if not in_camp and not lab_mode:
 		reset_game_sim()
 		sim_first_quarter()
 	# Swing passes: 1 per game (2 with the JUGS perk). Never on the goal line.
@@ -1222,7 +1222,7 @@ func toggle_controls_help() -> void:
 
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
+		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   FIELD GENERAL: G   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 
 
@@ -1331,7 +1331,7 @@ func setup_moment() -> void:
 	show_center(last_intro)
 	update_hud()
 	# A new game (or a star move) opens with the star's cutaway FIRST: nothing else on screen until it's done
-	if moment_idx == 0 and not in_camp and drill_kind == "" and not league_teams.is_empty():
+	if moment_idx == 0 and not in_camp and drill_kind == "" and not league_teams.is_empty() and not lab_mode:
 		cutaway_lock = true   # no snapping until the star has said his piece
 		center.hide()
 		star_cutaway(false, Callable(self, "after_star_intro"))
@@ -1571,6 +1571,9 @@ func _input(event: InputEvent) -> void:
 	if state == "settings":
 		settings_mouse(event)
 		return
+	if fg_active:
+		fg_mouse(event)
+		return
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -1598,6 +1601,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if state == "settings":
 		settings_input(k)
 		return
+	if fg_active:
+		fg_input(k)
+		return
+	if k == KEY_G and state == "play" and career_pos == "QB":
+		fg_open()
+		return
+	if lab_mode and k == KEY_ESCAPE and state in ["pre_snap", "after_play"]:
+		end_lab()
+		return
 	if k == KEY_ESCAPE and state in ["menu", "town", "pre_snap", "after_play"]:
 		open_settings()
 		return
@@ -1606,6 +1618,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == "menu" and k == KEY_5:
 		save_and_quit()
+		return
+	if state == "menu" and k == KEY_6:
+		start_lab()
 		return
 	if k == KEY_H and state not in ["menu", "name_entry"]:
 		toggle_controls_help()
@@ -1972,6 +1987,8 @@ func update_camera(delta: float, snap_now: bool) -> void:
 		cutscene_camera(delta)
 		return
 	if shock_camera():
+		return
+	if fg_camera():
 		return
 	if state == "replay":
 		# Broadcast angle from the sideline, a little behind the ball carrier
@@ -6204,7 +6221,7 @@ var move_used_drive := -1
 
 ## The opponent star's special move ("" = none). Every star has one.
 func opp_star_move() -> String:
-	if in_camp or league_teams.is_empty() or drill_kind != "":
+	if in_camp or league_teams.is_empty() or drill_kind != "" or lab_mode:
 		return ""
 	# No SUPER SPEED stars in the Iron League (for now)
 	var rot: Array = STAR_MOVE_ROT if league_idx > 0 else ["fireball", "clone", "fumble"]
@@ -6945,6 +6962,7 @@ func menu_text() -> String:
 		t += ""
 	t += "[1]  NEW CAREER\nA disgraced star. A one-year ban. One last shot at a legend."
 	t += "\n\n[2]  PLAY NOW\nPick a league and go straight to a game on the field."
+	t += "\n\n[6]  FIELD GENERAL LAB\nQB practice: freeze the play and draw your receivers' routes."
 	t += "\n\n[4]  SETTINGS        [5]  EXIT GAME"
 	if not sv.is_empty():
 		t += "\n\n(Starting a new career overwrites your save.)"
@@ -14777,7 +14795,8 @@ func drive_start_moment() -> Dictionary:
 		blink_left = blink_charges()   # with Blink Recharge, Blink refreshes every drive
 	if rank("second_wind") <= 0:
 		haste_used = false             # Haste: once per drive
-		ki_beam_used = false           # Spirit Cannon: once per drive
+	ki_beam_used = false               # Spirit Cannon: once per drive
+	fg_used = 0                        # Field General: uses per drive
 	var q := 2 if drive_num <= 1 else 4   # you play the start of the 2nd and the 4th quarter; the rest is simulated
 	var names := ["2nd Quarter", "4th Quarter"]
 	return {"title": "%s — Your Drive" % names[clampi(drive_num - 1, 0, 1)], "down": 1, "dist": FIRST_DOWN_YDS,
@@ -14792,6 +14811,9 @@ func period_name() -> String:
 
 ## After each snap: move the chains, or end the drive (TD, pick, turnover on downs).
 func drive_advance() -> void:
+	if lab_mode:
+		lab_next_play()
+		return
 	var lp := last_play
 	var ball := int(cur["ball"])
 	var yards := int(lp.get("yards", 0))
@@ -19091,3 +19113,444 @@ func ki_beam_visual(e: Dictionary, k: float) -> void:
 		mi.position.x = -length * 0.5 * (1.0 - grow)
 		(mi.material_override as StandardMaterial3D).albedo_color.a = a0 * thin
 	(e["light"] as OmniLight3D).light_energy = 12.0 * thin
+
+
+# ================================================================== FIELD GENERAL (QB, key G)
+# In the pocket, press G: the play FREEZES and the camera goes to a top-down chalkboard view.
+# Pick a receiver (1-4 or click him), then click on the field to draw his new route (up to 4
+# points), or use a quick route with the arrow keys. Enter (or G) = everyone runs it.
+# Defenders covering a rerouted receiver bite for a moment: they didn't see the signal coming.
+# Real games: limited uses per drive. FIELD GENERAL LAB (main menu [6]): unlimited practice.
+
+const FG_COLS := [Color(1.0, 0.82, 0.25), Color(0.45, 0.75, 1.0), Color(0.5, 1.0, 0.55), Color(1.0, 0.5, 0.85)]
+const FG_MAX_PTS := 4
+const FG_PER_DRIVE := 1
+var lab_mode := false
+var fg_active := false
+var fg_used := 0             # uses this drive
+var fg_sel := 1              # receiver key being edited
+var fg_new := {}             # receiver key -> Array[Vector2] new route (only receivers you changed)
+var fg_saved := {}           # receiver key -> {"route", "wi"} to restore on cancel
+var fg_root: Node3D
+var fg_ui: Control
+var fg_hint: Label
+var fg_cam_t := 0.0
+var fg_from_cam := Vector3.ZERO
+
+
+func fg_uses_left() -> int:
+	return 99 if lab_mode else FG_PER_DRIVE - fg_used
+
+
+func fg_open() -> void:
+	if fg_active or pass_state != "qb_pocket" or receivers.is_empty() or ult_freeze:
+		return
+	if fg_uses_left() <= 0:
+		popup(pos, "Field General used this drive", Color(0.7, 0.75, 0.9))
+		return
+	fg_active = true
+	fg_new = {}
+	fg_saved = {}
+	for r in receivers:
+		fg_saved[int(r["key"])] = {"route": (r["route"] as Array).duplicate(), "wi": int(r["wi"]), "name": String(r.get("route_name", ""))}
+	fg_sel = 1
+	Engine.time_scale = 0.0
+	ult_freeze = true          # nothing else unpauses while you draw
+	fg_cam_t = 0.0
+	fg_from_cam = cam.position
+	play_sfx("whoosh", 0.0, -4.0)
+	flash_rect.color = Color(0.6, 0.8, 1.0, 0.25)
+	fg_build_ui()
+	fg_redraw()
+	fg_clutter(false)
+
+
+func fg_close(run_it: bool) -> void:
+	if not fg_active:
+		return
+	fg_active = false
+	ult_freeze = false
+	Engine.time_scale = 1.0
+	if run_it and not fg_new.is_empty():
+		if not lab_mode:
+			fg_used += 1
+		for r in receivers:
+			var key := int(r["key"])
+			if not fg_new.has(key):
+				continue
+			var pts: Array = fg_new[key]
+			if pts.is_empty():
+				continue
+			r["route"] = pts.duplicate()
+			r["wi"] = 0
+			r["route_name"] = "audible"
+			r.erase("chase")
+			# His defender didn't see the signal: he bites for a beat (better leagues recover faster)
+			for d in defenders:
+				if d.has("cover") and is_same(d["cover"], r):
+					d["stumble"] = lerpf(0.6, 0.2, cov_skill)
+		popup(pos, "AUDIBLE!", Color(1.0, 0.85, 0.3), 3.3)
+		play_sfx("chime", 0.05, -4.0)
+		crowd_hype = minf(crowd_hype + 0.2, 1.0)
+	elif not run_it:
+		for r in receivers:
+			var sv: Dictionary = fg_saved.get(int(r["key"]), {})
+			if not sv.is_empty():
+				r["route"] = sv["route"]
+				r["wi"] = sv["wi"]
+	fg_new = {}
+	fg_clutter(true)
+	if fg_root and is_instance_valid(fg_root):
+		fg_root.queue_free()
+	fg_root = null
+	if fg_ui and is_instance_valid(fg_ui):
+		fg_ui.queue_free()
+	fg_ui = null
+
+
+## Hide the HUD bits that cover the chalkboard (player card, ability bar, ult gauge).
+func fg_clutter(show_it: bool) -> void:
+	if hud_panel:
+		hud_panel.visible = show_it
+	if ab_root:
+		ab_root.visible = show_it
+	if ug_root:
+		ug_root.visible = show_it
+
+
+func fg_count(key: int) -> int:
+	if not fg_new.has(key):
+		return 0
+	var a: Array = fg_new[key]
+	return a.size()
+
+
+func fg_receiver(key: int) -> Dictionary:
+	return receiver_with_key(key)
+
+
+func fg_points(key: int) -> Array:
+	if not fg_new.has(key):
+		fg_new[key] = []
+	return fg_new[key]
+
+
+func fg_add_point(p: Vector2) -> void:
+	var r := fg_receiver(fg_sel)
+	if r.is_empty():
+		return
+	p.y = clampf(p.y, 1.0, FIELD_W - 1.0)
+	p.x = clampf(p.x, los - 6.0, los + 45.0)
+	var pts := fg_points(fg_sel)
+	if pts.size() >= FG_MAX_PTS:
+		pts.remove_at(0)
+	pts.append(p)
+	play_sfx("catch", 0.0, -10.0)
+	fg_redraw()
+
+
+## Quick routes (arrow keys), drawn from where he stands. Screen-up is downfield.
+func fg_quick(kind: String) -> void:
+	var r := fg_receiver(fg_sel)
+	if r.is_empty():
+		return
+	var s: Vector2 = r["pos"]
+	var mid := FIELD_W * 0.5
+	var inward := 1.0 if s.y < mid else -1.0
+	var pts: Array = []
+	match kind:
+		"go":
+			pts = [Vector2(s.x + 6.0, s.y), Vector2(s.x + 32.0, s.y + inward * 1.0)]
+		"left":
+			pts = [Vector2(s.x + 7.0, s.y), Vector2(s.x + 9.0, s.y - 10.0)]
+		"right":
+			pts = [Vector2(s.x + 7.0, s.y), Vector2(s.x + 9.0, s.y + 10.0)]
+		"back":
+			pts = [Vector2(s.x + 11.0, s.y), Vector2(s.x + 8.5, s.y + inward * 1.5)]
+	for i in pts.size():
+		var q: Vector2 = pts[i]
+		pts[i] = Vector2(q.x, clampf(q.y, 1.0, FIELD_W - 1.0))
+	fg_new[fg_sel] = pts
+	play_sfx("catch", 0.0, -10.0)
+	fg_redraw()
+
+
+func fg_input(k: int) -> void:
+	match k:
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			if not fg_receiver(k - KEY_0).is_empty():
+				fg_sel = k - KEY_0
+				fg_redraw()
+		KEY_UP, KEY_W:
+			fg_quick("go")
+		KEY_LEFT, KEY_A:
+			fg_quick("left")
+		KEY_RIGHT, KEY_D:
+			fg_quick("right")
+		KEY_DOWN, KEY_S:
+			fg_quick("back")
+		KEY_BACKSPACE:
+			var pts := fg_points(fg_sel)
+			if not pts.is_empty():
+				pts.pop_back()
+			if pts.is_empty():
+				fg_new.erase(fg_sel)
+			fg_redraw()
+		KEY_C:
+			fg_new.erase(fg_sel)
+			fg_redraw()
+		KEY_ENTER, KEY_SPACE, KEY_G:
+			fg_close(true)
+		KEY_ESCAPE:
+			fg_close(false)
+
+
+## Mouse: left-click a receiver to select him, or the turf to add a point to his route.
+## Right-click undoes the last point.
+func fg_mouse(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed:
+		return
+	get_viewport().set_input_as_handled()
+	var hit := fg_ground(mb.position)
+	if mb.button_index == MOUSE_BUTTON_RIGHT:
+		fg_input(KEY_BACKSPACE)
+		return
+	if mb.button_index != MOUSE_BUTTON_LEFT or hit == Vector2.INF:
+		return
+	for r in receivers:
+		if (r["pos"] as Vector2).distance_to(hit) < 1.4:
+			fg_sel = int(r["key"])
+			fg_redraw()
+			return
+	fg_add_point(hit)
+
+
+## Screen point -> spot on the field (ground plane).
+func fg_ground(sp: Vector2) -> Vector2:
+	var o := cam.project_ray_origin(sp)
+	var d := cam.project_ray_normal(sp)
+	if absf(d.y) < 0.001:
+		return Vector2.INF
+	var t := -o.y / d.y
+	if t < 0.0:
+		return Vector2.INF
+	var p := o + d * t
+	return Vector2(p.x, p.z)
+
+
+## Chalkboard camera: high above the line, downfield = screen up.
+func fg_camera() -> bool:
+	if not fg_active:
+		return false
+	fg_cam_t = minf(fg_cam_t + 1.0 / 60.0 * 3.0, 1.0)
+	var k := 1.0 - pow(1.0 - fg_cam_t, 3.0)
+	var mid := FIELD_W * 0.5
+	var center := Vector3(los + 9.0, 0.0, mid)
+	var want := center + Vector3(-3.0, 40.0, 0.0)
+	cam.position = fg_from_cam.lerp(want, k)
+	cam_look = cam_look.lerp(center, k)
+	cam.look_at(cam_look, Vector3(1, 0, 0))
+	return true
+
+
+func fg_mat(c: Color, a: float) -> StandardMaterial3D:
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mt.no_depth_test = true
+	mt.albedo_color = Color(c.r, c.g, c.b, a)
+	mt.render_priority = 10
+	return mt
+
+
+func fg_segment(a: Vector2, b: Vector2, c: Color, alpha: float, w: float) -> void:
+	var seg_len := a.distance_to(b)
+	if seg_len < 0.05:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(seg_len, 0.02, w)
+	mi.mesh = bm
+	mi.material_override = fg_mat(c, alpha)
+	var m := (a + b) * 0.5
+	mi.position = Vector3(m.x, 0.12, m.y)
+	mi.rotation.y = -atan2(b.y - a.y, b.x - a.x)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fg_root.add_child(mi)
+
+
+func fg_dot(p: Vector2, c: Color, alpha: float, r: float) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = 0.02
+	cm.radial_segments = 20
+	mi.mesh = cm
+	mi.material_override = fg_mat(c, alpha)
+	mi.position = Vector3(p.x, 0.13, p.y)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fg_root.add_child(mi)
+
+
+func fg_arrow(a: Vector2, b: Vector2, c: Color, alpha: float) -> void:
+	var dir := (b - a).normalized()
+	var side := Vector2(-dir.y, dir.x)
+	fg_segment(b, b - dir * 1.1 + side * 0.7, c, alpha, 0.22)
+	fg_segment(b, b - dir * 1.1 - side * 0.7, c, alpha, 0.22)
+
+
+## Rebuild the chalkboard: every receiver's route (old = faint dashes, new = bright),
+## his key number, the selected one ringed, and red marks on the defense with lines to their man.
+func fg_redraw() -> void:
+	if fg_root and is_instance_valid(fg_root):
+		fg_root.queue_free()
+	fg_root = Node3D.new()
+	add_child(fg_root)
+	for r in receivers:
+		var key := int(r["key"])
+		var c: Color = FG_COLS[clampi(key - 1, 0, 3)]
+		var sel := key == fg_sel
+		var start: Vector2 = r["pos"]
+		# what he's running now (remaining part of his route)
+		var old_pts: Array = []
+		var sv: Dictionary = fg_saved.get(key, {})
+		if not sv.is_empty():
+			var rt: Array = sv["route"]
+			for i in range(int(sv["wi"]), rt.size()):
+				old_pts.append(rt[i])
+		var changed := fg_count(key) > 0
+		var prev := start
+		for i in old_pts.size():
+			var q: Vector2 = old_pts[i]
+			# dashed
+			var segs := int(ceil(prev.distance_to(q) / 1.2))
+			for s in segs:
+				if s % 2 == 0:
+					var a := prev.lerp(q, float(s) / segs)
+					var b := prev.lerp(q, minf(float(s + 1) / segs, 1.0))
+					fg_segment(a, b, c, 0.18 if changed else 0.45, 0.14)
+			prev = q
+		if not changed and old_pts.size() > 0:
+			fg_arrow(old_pts[old_pts.size() - 2] if old_pts.size() >= 2 else start, old_pts[old_pts.size() - 1], c, 0.45)
+		if changed:
+			var pts: Array = fg_new[key]
+			var p0 := start
+			for i in pts.size():
+				var q2: Vector2 = pts[i]
+				fg_segment(p0, q2, c, 0.95, 0.34 if sel else 0.26)
+				fg_dot(q2, c, 0.95, 0.35)
+				p0 = q2
+			fg_arrow(pts[pts.size() - 2] if pts.size() >= 2 else start, pts[pts.size() - 1], c, 0.95)
+		# his marker
+		fg_dot(start, c, 0.35 if not sel else 0.6, 1.1 if sel else 0.8)
+		var lab := Label3D.new()
+		lab.text = str(key)
+		lab.font = head_font
+		lab.font_size = 160
+		lab.pixel_size = 0.01
+		lab.outline_size = 36
+		lab.outline_modulate = Color(0.02, 0.02, 0.06)
+		lab.modulate = c
+		lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lab.no_depth_test = true
+		lab.render_priority = 20
+		lab.position = Vector3(start.x, 2.6, start.y)
+		fg_root.add_child(lab)
+	# defense: red marks + who's on whom
+	for d in defenders:
+		var dp: Vector2 = d["pos"]
+		fg_dot(dp, Color(1.0, 0.2, 0.2), 0.75, 0.7)
+		if d.has("cover"):
+			var man: Dictionary = d["cover"]
+			fg_segment(dp, man["pos"], Color(1.0, 0.3, 0.3), 0.45, 0.1)
+	# line of scrimmage + first down
+	fg_segment(Vector2(los, 0.5), Vector2(los, FIELD_W - 0.5), Color(0.5, 0.7, 1.0), 0.35, 0.12)
+	var fd := los + float(cur.get("dist", FIRST_DOWN_YDS))
+	fg_segment(Vector2(fd, 0.5), Vector2(fd, FIELD_W - 0.5), Color(1.0, 0.85, 0.2), 0.35, 0.12)
+	fg_update_hint()
+
+
+func fg_build_ui() -> void:
+	if fg_ui and is_instance_valid(fg_ui):
+		fg_ui.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	fg_ui = Control.new()
+	fg_ui.size = vp
+	fg_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(fg_ui)
+	# chalkboard tint + frame
+	var tint := ColorRect.new()
+	tint.color = Color(0.02, 0.06, 0.1, 0.25)
+	tint.size = vp
+	tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fg_ui.add_child(tint)
+	var band := slant(Color(0.1, 0.25, 0.5), Color(0.03, 0.08, 0.2), Vector2(520, 70), false, 22.0, Color(0.5, 0.75, 1.0), 2.0)
+	band.position = Vector2(vp.x * 0.5 - 260, 18)
+	fg_ui.add_child(band)
+	var t1 := ui_label("FIELD GENERAL", 40, Color.WHITE, italic_font, 8)
+	t1.position = Vector2(0, 8)
+	t1.size = Vector2(520, 54)
+	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	band.add_child(t1)
+	var bar := ColorRect.new()
+	bar.color = Color(0, 0, 0, 0.75)
+	bar.size = Vector2(vp.x, 92)
+	bar.position = Vector2(0, vp.y - 92)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fg_ui.add_child(bar)
+	fg_hint = ui_label("", 18, Color.WHITE, head_font, 4)
+	fg_hint.position = Vector2(0, vp.y - 84)
+	fg_hint.size = Vector2(vp.x, 80)
+	fg_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fg_ui.add_child(fg_hint)
+
+
+func fg_update_hint() -> void:
+	if fg_hint == null or not is_instance_valid(fg_hint):
+		return
+	var r := fg_receiver(fg_sel)
+	var who := "?"
+	if not r.is_empty():
+		var id := String(lineup.get(String(r["slot"]), ""))
+		who = "%s  %s" % [String(r["slot"]), "Josh" if id == "you" else String(player_info(id)["name"]) if id != "" else ""]
+	var n := fg_count(fg_sel)
+	fg_hint.text = "EDITING [%d] %s   ·   %d/%d points\n1-4 / click: pick receiver   ·   Click the field: add a point   ·   Arrows: GO / break left / break right / comeback\nRight-click / Backspace: undo   ·   C: clear   ·   ENTER: RUN IT   ·   Esc: cancel%s" % [
+		fg_sel, who, n, FG_MAX_PTS, "" if lab_mode else "   ·   Uses left this drive: %d" % fg_uses_left()]
+
+
+# ---------------------------------------------------------------- FIELD GENERAL LAB (main menu [6])
+# A QB sandbox: same pass play at your own 25, over and over, unlimited Field General, nothing saved.
+
+func start_lab() -> void:
+	exhibition = true          # never saves
+	lab_mode = true
+	start_career("QB")
+	exhibition = true
+	level = 10
+	stats = {"arm": 6, "accuracy": 6, "mobility": 4, "vision": 6}
+	in_camp = false
+	los_line.visible = true
+	center.hide()
+	atmosphere_off()
+	set_town_lighting(false)
+	figures_root.visible = true
+	set_controls(field_controls() + "   Leave lab: Esc")
+	set_music("theme", -14.0, 1.0)
+	anime_banner("FIELD GENERAL LAB", Color(0.5, 0.8, 1.0))
+	start_game()
+	update_hud()
+
+
+func lab_next_play() -> void:
+	fg_used = 0
+	moments[moment_idx] = drive_start_moment()
+	setup_moment()
+
+
+func end_lab() -> void:
+	if fg_active:
+		fg_close(false)
+	lab_mode = false
+	show_menu()   # Continue / Play Now reload your real career from disk
