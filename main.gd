@@ -760,8 +760,26 @@ func make_model_figure(jersey: Color, helmet: Color, number: int, parent: Node3D
 		add_mesh(croot, box(0.78, 0.22, 0.46), inked(jersey, 0.6, 0.0, 0.025), Vector3(0, 0.22, 0))
 		chest_root = croot
 
-	# Jersey numbers, front and back. On the chest bone so they move with jumps and dives.
-	for facing in ([] if number < 0 else [-90.0, 90.0]):
+	# Jersey numbers, front and back: DECALS projected onto the jersey itself, so they wrap the
+	# body and move with it instead of floating in front of it. On the chest bone.
+	if chest_root and number >= 0:
+		var tex := jersey_num_tex(number, Color.WHITE if jersey.get_luminance() < 0.6 else Color(0.1, 0.1, 0.1))
+		for front in [true, false]:
+			var dc := Decal.new()
+			dc.texture_albedo = tex
+			dc.size = Vector3(0.34, 0.42, 0.27)
+			dc.normal_fade = 0.45        # only the side facing the projector (no number bleeding through)
+			dc.upper_fade = 0.05
+			dc.lower_fade = 0.05
+			# Decals shoot down their local -Y. Front: into the chest (-Z), text right = +X, down = -Y.
+			if front:
+				dc.basis = Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))
+				dc.position = Vector3(0, -0.08, 0.2)
+			else:
+				dc.basis = Basis(Vector3(-1, 0, 0), Vector3(0, 0, -1), Vector3(0, -1, 0))
+				dc.position = Vector3(0, -0.04, -0.2)
+			chest_root.add_child(dc)
+	for facing in ([] if (number < 0 or chest_root) else [-90.0, 90.0]):
 		var n := Label3D.new()
 		n.text = str(number)
 		n.font_size = 64
@@ -1117,6 +1135,7 @@ func start_game() -> void:
 	game_stats = {}
 	sim_lines = []
 	last_play = {}
+	bc_used = false
 	if not in_camp and not lab_mode:
 		reset_game_sim()
 		sim_first_quarter()
@@ -1222,7 +1241,7 @@ func toggle_controls_help() -> void:
 
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   FIELD GENERAL: G   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
+		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   FIELD GENERAL: G   BALL CONTROL: Shift (ball in the air, once per game)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 
 
@@ -1607,6 +1626,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == KEY_G and state == "play" and career_pos == "QB":
 		fg_open()
 		return
+	if k == KEY_SHIFT and state == "play" and career_pos == "QB" and pass_state == "qb_air":
+		bc_start()
+		return
 	if lab_mode and k == KEY_ESCAPE and state in ["pre_snap", "after_play"]:
 		end_lab()
 		return
@@ -1878,8 +1900,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					snap()
 		"play":
-			if ult_freeze:
-				return   # frozen for the ultimate cutaway
+			if ult_freeze or pass_state == "ball_ctrl":
+				return   # frozen for the ultimate cutaway / flying the ball
 			if career_pos == "QB" and pass_state == "qb_pocket" and k >= KEY_1 and k <= KEY_4:
 				start_throw_charge(k - KEY_1 + 1)
 				return
@@ -1998,6 +2020,12 @@ func update_camera(delta: float, snap_now: bool) -> void:
 		var tm := Time.get_ticks_msec() * 0.00008
 		want_pos = Vector3(60.0 + cos(tm) * 48.0, 20.0, 26.0 + sin(tm) * 48.0)
 		want_look = Vector3(60.0, 0.0, 26.0)
+	elif pass_state == "ball_ctrl" and state == "play":
+		# Chase cam: right behind the ball, looking where it's going
+		var b3 := ball_node.position
+		var bd := Vector3(bc_dir.x, 0.0, bc_dir.y)
+		want_pos = Vector3(b3.x, 0.0, b3.z) - bd * 6.5 + Vector3(0, 3.4 + b3.y * 0.4, 0)
+		want_look = b3 + bd * 6.0 + Vector3(0, -0.4, 0)
 	elif (state == "pre_snap" or pass_state == "qb_pocket" or pass_state == "qb_air") and career_pos == "QB" and cam_mode == 0:
 		want_pos = p3 + Vector3(-12.0, 9.5, 0.0)
 		want_look = p3 + Vector3(12.0, 0.0, 0.0)
@@ -2075,6 +2103,8 @@ func update_play(delta: float) -> void:
 			popup(pos, "TOO EARLY", Color(1.0, 0.75, 0.4))
 
 	var input := ai_carrier_input(delta) if ai_carrier else read_move_input()
+	if pass_state == "ball_ctrl":
+		input = Vector2.ZERO   # WASD is flying the ball, not moving the QB
 	sprinting = false   # you're always running full speed now
 
 	var max_spd := run_speed()
@@ -2128,7 +2158,7 @@ func update_play(delta: float) -> void:
 		if state != "play":
 			return
 	for d in defenders:
-		if pass_state == "waiting" or pass_state == "in_air" or pass_state == "qb_air":
+		if pass_state == "waiting" or pass_state == "in_air" or pass_state == "qb_air" or pass_state == "ball_ctrl":
 			break   # no tackling before the catch
 		if catch_grace > 0.0:
 			break   # just caught it: a moment to tuck the ball and make a move
@@ -2287,6 +2317,10 @@ func update_defender(d: Dictionary, delta: float) -> void:
 			if float(d.get("stumble", 0.0)) > 0.0:
 				d["stumble"] = float(d["stumble"]) - delta
 				spd *= 0.35   # bit on the route break
+		elif pass_state == "ball_ctrl":
+			# Everyone hunts the ball you're flying
+			target = bc_pos + bc_dir * 1.2
+			spd *= lerpf(1.0, 1.15, cov_skill) if dp.distance_to(bc_pos) < 6.0 else 0.95
 		elif pass_state == "qb_air":
 			# Everyone breaks on the ball; the closest guys burst to it (better teams react faster)
 			target = ball_to
@@ -2571,6 +2605,8 @@ func tackle_attempt(d: Dictionary) -> void:
 
 
 func end_play(reason: String) -> void:
+	if bc_ui or pass_state == "ball_ctrl":
+		bc_finish()
 	if drill_kind != "":
 		finish_drill(reason)
 		return
@@ -3016,6 +3052,8 @@ func update_pass(delta: float) -> void:
 				target_ring.visible = true
 				target_ring.position = Vector3(ball_to.x, 0.06, ball_to.y)
 				popup(qb_pos, "THROW!", Color.WHITE)
+		"ball_ctrl":
+			update_ball_ctrl(delta)
 		"qb_air":
 			ball_t += delta
 			var kq := clampf(ball_t / ball_time, 0.0, 1.0)
@@ -3918,7 +3956,9 @@ func update_receivers(delta: float) -> void:
 		var rp: Vector2 = r["pos"]
 		var target := rp
 		var spd: float = float(r["spd"]) * (0.0 if play_time < 0.15 else 1.0)
-		if r.has("chase"):
+		if pass_state == "ball_ctrl" and rp.distance_to(bc_pos) < 5.0:
+			target = bc_pos + bc_dir * 1.5   # it's close: go get it (otherwise keep running your route)
+		elif r.has("chase"):
 			target = r["chase"]
 			spd *= 1.1
 		else:
@@ -12116,19 +12156,23 @@ func make_lineman(jersey: Color, accent: Color, number: int, parent: Node3D = nu
 		var kz := k * wide
 		var ky := k * tall
 		# offsets measured on the model (metres, before scaling): chest front / back at number height
+		# Decals: painted onto the jersey so the numbers wrap the body instead of floating
+		var tex := jersey_num_tex(number, Color.WHITE if jersey.get_luminance() < 0.6 else Color(0.08, 0.08, 0.1))
+		var nw := 0.38 * kz * (0.85 if wide < 1.0 else 1.0)
 		for front in [true, false]:
-			var n := Label3D.new()
-			n.text = str(number)
-			n.font_size = 64
-			n.pixel_size = 0.0065
-			n.outline_size = 10
-			n.modulate = Color.WHITE if jersey.get_luminance() < 0.6 else Color(0.08, 0.08, 0.1)
-			n.outline_modulate = accent.darkened(0.2) if jersey.get_luminance() < 0.6 else Color(1, 1, 1)
-			n.double_sided = false
-			n.rotation_degrees = Vector3(0, 0.0 if front else 180.0, 0)
-			n.position = Vector3(0.0, -0.16 * ky, 0.275 * kz) if front else Vector3(0.0, -0.10 * ky, -0.16 * kz)
-			n.pixel_size = 0.0065 * (0.85 if wide < 1.0 else 1.0)
-			inner.add_child(n)
+			var dc := Decal.new()
+			dc.texture_albedo = tex
+			dc.size = Vector3(nw, 0.4 * kz, nw * 0.8)
+			dc.normal_fade = 0.45
+			dc.upper_fade = 0.05
+			dc.lower_fade = 0.05
+			if front:
+				dc.basis = Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))
+				dc.position = Vector3(0.0, -0.16 * ky, 0.2 * kz)
+			else:
+				dc.basis = Basis(Vector3(-1, 0, 0), Vector3(0, 0, -1), Vector3(0, -1, 0))
+				dc.position = Vector3(0.0, -0.10 * ky, -0.09 * kz)
+			inner.add_child(dc)
 	ap.play(line_anims["idle"])
 	ap.seek(randf() * 1.5, true)
 	var skel := find_node_of(model, "Skeleton3D") as Skeleton3D
@@ -14282,7 +14326,7 @@ var ability_lbl: RichTextLabel
 func abilities_usable() -> bool:
 	if state != "play" or ai_carrier:
 		return false
-	if career_pos == "QB" and pass_state == "qb_air":
+	if career_pos == "QB" and (pass_state == "qb_air" or pass_state == "ball_ctrl"):
 		return false
 	return true
 
@@ -19554,3 +19598,226 @@ func end_lab() -> void:
 		fg_close(false)
 	lab_mode = false
 	show_menu()   # Continue / Play Now reload your real career from disk
+
+
+# ================================================================== BALL CONTROL (QB, Shift while the pass is in the air)
+# Take over the football mid-flight and FLY it: A/D bank left/right, W speeds up, S slows down,
+# hold SPACE to climb over the defenders' hands. Every receiver runs to get under it and
+# every defender hunts it. Bring it within reach of one of your guys to complete the pass;
+# a defender who gets to it picks it off or knocks it down. When the meter runs dry the ball
+# falls, still catchable on the way down.
+
+const BC_TIME := 3.0          # seconds of control
+const BC_BLUE := Color(0.45, 0.8, 1.0)
+var bc_pos := Vector2.ZERO
+var bc_dir := Vector2(1, 0)
+var bc_spd := 17.0
+var bc_h := 2.2
+var bc_t := 0.0               # control left
+var bc_fall := false
+var bc_ui: Control
+var bc_bar: ColorRect
+var bc_light: OmniLight3D
+var bc_used := false          # once per game
+
+
+func bc_start() -> void:
+	if pass_state != "qb_air" or not ball_node.visible:
+		return
+	if bc_used and not lab_mode:
+		popup(pos, "Ball Control: already used this game", Color(0.7, 0.75, 0.9))
+		return
+	bc_used = true   # once per game (unlimited in the Field General Lab)
+	var b3 := ball_node.position
+	bc_pos = Vector2(b3.x, b3.z)
+	var to := ball_to - bc_pos
+	bc_dir = to.normalized() if to.length() > 0.1 else Vector2(1, 0)
+	bc_spd = 17.0
+	bc_h = clampf(b3.y, 1.6, 3.2)
+	bc_t = BC_TIME
+	bc_fall = false
+	pass_state = "ball_ctrl"
+	target_ring.visible = false
+	for r in receivers:
+		r.erase("chase")
+		var tf: Dictionary = r["fig"]
+		tf.erase("force")
+	Engine.time_scale = 0.75
+	flash_rect.color = Color(0.7, 0.9, 1.0, 0.35)
+	play_sfx("whoosh", 0.0, -2.0)
+	play_sfx("ki_charge", 0.0, -10.0)
+	anime_banner("BALL CONTROL!", BC_BLUE)
+	bc_light = OmniLight3D.new()
+	bc_light.light_color = BC_BLUE
+	bc_light.light_energy = 3.0
+	bc_light.omni_range = 4.0
+	ball_node.add_child(bc_light)
+	bc_build_ui()
+
+
+func update_ball_ctrl(delta: float) -> void:
+	bc_t -= delta
+	# steering
+	var b := cam.global_transform.basis
+	var right := Vector2(b.x.x, b.x.z).normalized()
+	var turn := 0.0
+	if key_down(KEY_D, KEY_RIGHT):
+		turn += 1.0
+	if key_down(KEY_A, KEY_LEFT):
+		turn -= 1.0
+	if turn != 0.0 and not bc_fall:
+		var want := (bc_dir + right * turn * 1.3).normalized()
+		bc_dir = bc_dir.slerp(want, clampf(3.4 * delta, 0.0, 1.0)).normalized()
+	var want_spd := 17.0
+	if key_down(KEY_W, KEY_UP):
+		want_spd = 23.0
+	elif key_down(KEY_S, KEY_DOWN):
+		want_spd = 10.0
+	bc_spd = move_toward(bc_spd, want_spd, 20.0 * delta)
+	# height: Space climbs over hands, otherwise it cruises at catch height; falls when out of juice
+	if bc_t <= 0.0 and not bc_fall:
+		bc_fall = true
+		popup(bc_pos, "IT'S FALLING!", Color(1.0, 0.8, 0.4))
+		Engine.time_scale = 1.0
+	if bc_fall:
+		bc_h -= 2.6 * delta
+		bc_spd = move_toward(bc_spd, 9.0, 12.0 * delta)
+	elif Input.is_physical_key_pressed(KEY_SPACE):
+		bc_h = move_toward(bc_h, 3.6, 4.0 * delta)
+	else:
+		bc_h = move_toward(bc_h, 1.9, 3.0 * delta)
+	var prev := ball_node.position
+	bc_pos += bc_dir * bc_spd * delta
+	ball_node.position = Vector3(bc_pos.x, bc_h + 0.08 * sin(play_time * 20.0), bc_pos.y)
+	aim_ball(ball_node.position - prev, 40.0, delta)
+	ball_to = bc_pos   # for the catch / big play bookkeeping
+	# glowing comet trail
+	if randf() < 0.9:
+		var em := ki_sphere(0.22, BC_BLUE if randf() < 0.7 else Color.WHITE, 0.5)
+		em.position = ball_node.position
+		add_child(em)
+		ki_fx.append({"n": em, "kind": "ember", "t": 0.0, "life": 0.3})
+	if bc_bar and is_instance_valid(bc_bar):
+		bc_bar.size.x = 400.0 * clampf(bc_t / BC_TIME, 0.0, 1.0)
+	# out of the stadium or into the dirt
+	if bc_pos.y < 0.0 or bc_pos.y > FIELD_W or bc_pos.x > FIELD_LEN or bc_pos.x < 0.0:
+		bc_finish()
+		popup(bc_pos, "OUT OF BOUNDS!", Color(1, 0.6, 0.6))
+		end_play("incomplete")
+		return
+	if bc_h <= 0.15:
+		bc_finish()
+		popup(bc_pos, "INCOMPLETE", Color(1, 0.6, 0.6))
+		end_play("incomplete")
+		return
+	var reachable := bc_h < 2.8
+	# a defender gets to it first?
+	if reachable:
+		for d in defenders:
+			if float(d["stun"]) > 0.0 or float(d["blocked"]) > 0.0:
+				continue
+			if (d["pos"] as Vector2).distance_to(bc_pos) < lerpf(0.8, 1.05, cov_skill):
+				bc_finish()
+				var dp: Vector2 = d["pos"]
+				if randf() < (0.45 if String(d["role"]) in ["CB", "S", "LB"] else 0.12):
+					popup(dp, "PICKED OFF!", Color(1, 0.3, 0.3))
+					impact(0.1)
+					end_play("int")
+				else:
+					popup(dp, "SWATTED!", Color(1, 0.55, 0.45))
+					play_sfx("smack", 0.2, -6.0)
+					end_play("incomplete")
+				return
+		# one of yours? (not in the first moment, so you actually get to fly it)
+		if BC_TIME - bc_t > 0.5 or bc_fall:
+			for r in receivers:
+				if (r["pos"] as Vector2).distance_to(bc_pos) < 1.3:
+					bc_finish()
+					throw_target = r
+					perfect_pass = true
+					catch_by_receiver(r)
+					return
+	# receivers reach up when it's close
+	for r in receivers:
+		var tf: Dictionary = r["fig"]
+		if (r["pos"] as Vector2).distance_to(bc_pos) < 3.0:
+			tf["force"] = "catch"
+		else:
+			tf.erase("force")
+
+
+func bc_finish() -> void:
+	Engine.time_scale = 1.0
+	if bc_light and is_instance_valid(bc_light):
+		bc_light.queue_free()
+	bc_light = null
+	if bc_ui and is_instance_valid(bc_ui):
+		bc_ui.queue_free()
+	bc_ui = null
+	for r in receivers:
+		(r["fig"] as Dictionary).erase("force")
+	if pass_state == "ball_ctrl":
+		pass_state = "done"
+	ball_node.visible = pass_state != "done"
+
+
+func bc_build_ui() -> void:
+	if bc_ui and is_instance_valid(bc_ui):
+		bc_ui.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	bc_ui = Control.new()
+	bc_ui.size = vp
+	bc_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(bc_ui)
+	var x0 := vp.x * 0.5 - 200.0
+	var y0 := vp.y - 150.0
+	var lab := ui_label("BALL CONTROL", 22, BC_BLUE.lerp(Color.WHITE, 0.3), italic_font, 6)
+	lab.position = Vector2(x0, y0 - 32)
+	bc_ui.add_child(lab)
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.6)
+	bg.size = Vector2(404, 18)
+	bg.position = Vector2(x0 - 2, y0 - 2)
+	bc_ui.add_child(bg)
+	bc_bar = ColorRect.new()
+	bc_bar.color = BC_BLUE
+	bc_bar.size = Vector2(400, 14)
+	bc_bar.position = Vector2(x0, y0)
+	bc_ui.add_child(bc_bar)
+	var hint := ui_label("A / D  bank     W  faster     S  slower     SPACE  climb over hands", 15, Color.WHITE, head_font, 4)
+	hint.position = Vector2(x0 - 100, y0 + 22)
+	hint.size = Vector2(600, 24)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bc_ui.add_child(hint)
+
+
+
+# ---- jersey number textures for the decals: drawn once per number+colour in a tiny viewport
+var jersey_tex_cache := {}
+
+
+func jersey_num_tex(number: int, col: Color) -> Texture2D:
+	var key := "%d|%s" % [number, col.to_html()]
+	if jersey_tex_cache.has(key):
+		return jersey_tex_cache[key]
+	var vp := SubViewport.new()
+	vp.size = Vector2i(160, 128)
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	vp.disable_3d = true
+	var l := Label.new()
+	l.text = str(number)
+	l.size = Vector2(160, 128)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if head_font:
+		l.add_theme_font_override("font", head_font)
+	l.add_theme_font_size_override("font_size", 108)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.08) if col.get_luminance() > 0.5 else Color(0.9, 0.9, 0.9))
+	l.add_theme_constant_override("outline_size", 10)
+	vp.add_child(l)
+	add_child(vp)
+	var tex := vp.get_texture()
+	jersey_tex_cache[key] = tex
+	return tex

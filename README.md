@@ -70,6 +70,7 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Number keys | Top row or numpad both work |
 | Throw (QB) | **1–4** (tap = lob, hold = bullet) |
 | Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Use it on any pass play. Practice it in **[6] Field General Lab** on the main menu. |
+| Ball Control (QB) | **Shift** while your pass is in the air, once per game: fly the ball yourself (A/D bank, W faster, S slower, Space climb over hands) to one of your receivers. Unlimited in the Field General Lab. |
 | Camera | **C** |
 | Snap / Continue | **Enter** |
 | Settings / Save & Exit | **Esc** (menu, map, between plays) |
