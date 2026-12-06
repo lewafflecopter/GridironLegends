@@ -69,7 +69,7 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Call a play | **1–6** on the playbook screen (Enter = coach calls it) |
 | Number keys | Top row or numpad both work |
 | Throw (QB) | **1–4** (tap = lob, hold = bullet) |
-| Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Once per drive. Practice it in **[6] Field General Lab** on the main menu. |
+| Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Use it on any pass play. Practice it in **[6] Field General Lab** on the main menu. |
 | Camera | **C** |
 | Snap / Continue | **Enter** |
 | Settings / Save & Exit | **Esc** (menu, map, between plays) |

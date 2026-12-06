@@ -19120,7 +19120,7 @@ func ki_beam_visual(e: Dictionary, k: float) -> void:
 # Pick a receiver (1-4 or click him), then click on the field to draw his new route (up to 4
 # points), or use a quick route with the arrow keys. Enter (or G) = everyone runs it.
 # Defenders covering a rerouted receiver bite for a moment: they didn't see the signal coming.
-# Real games: limited uses per drive. FIELD GENERAL LAB (main menu [6]): unlimited practice.
+# No cooldown: use it on any pass play. FIELD GENERAL LAB (main menu [6]) is a practice sandbox.
 
 const FG_COLS := [Color(1.0, 0.82, 0.25), Color(0.45, 0.75, 1.0), Color(0.5, 1.0, 0.55), Color(1.0, 0.5, 0.85)]
 const FG_MAX_PTS := 4
@@ -19139,7 +19139,7 @@ var fg_from_cam := Vector3.ZERO
 
 
 func fg_uses_left() -> int:
-	return 99 if lab_mode else FG_PER_DRIVE - fg_used
+	return 99   # no cooldown: use it every play
 
 
 func fg_open() -> void:
@@ -19517,7 +19517,7 @@ func fg_update_hint() -> void:
 		who = "%s  %s" % [String(r["slot"]), "Josh" if id == "you" else String(player_info(id)["name"]) if id != "" else ""]
 	var n := fg_count(fg_sel)
 	fg_hint.text = "EDITING [%d] %s   ·   %d/%d points\n1-4 / click: pick receiver   ·   Click the field: add a point   ·   Arrows: GO / break left / break right / comeback\nRight-click / Backspace: undo   ·   C: clear   ·   ENTER: RUN IT   ·   Esc: cancel%s" % [
-		fg_sel, who, n, FG_MAX_PTS, "" if lab_mode else "   ·   Uses left this drive: %d" % fg_uses_left()]
+		fg_sel, who, n, FG_MAX_PTS, ""]
 
 
 # ---------------------------------------------------------------- FIELD GENERAL LAB (main menu [6])
