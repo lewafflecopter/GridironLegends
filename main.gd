@@ -1,4 +1,20 @@
 extends Node3D
+
+# Game data lives in data/*.gd (leagues, skills, roster, playbook, story)
+const DataLeagues = preload("res://data/leagues.gd")
+const DataSkills = preload("res://data/skills.gd")
+const DataRoster = preload("res://data/roster.gd")
+const DataPlaybook = preload("res://data/playbook.gd")
+const DataStory = preload("res://data/story.gd")
+
+# Small drawing / animation helpers live in ui/ and anim/
+const StiffArm = preload("res://anim/stiff_arm.gd")
+const PlayCard = preload("res://ui/play_card.gd")
+const SlantBox = preload("res://ui/slant_box.gd")
+const RingFrame = preload("res://ui/ring_frame.gd")
+const AbilitySlot = preload("res://ui/ability_slot.gd")
+const Sunburst = preload("res://ui/sunburst.gd")
+const FlashField = preload("res://ui/flash_field.gd")
 ## Gridiron Legends — 3D prototype
 ## You play key moments ("bits and pieces") of each game as a running back.
 ## Your four stats change what happens on every carry. Level up, spend points,
@@ -14,344 +30,58 @@ const GAMES_PER_SEASON := 9   # one game vs each of the other 9 teams in your le
 const MAX_SEASONS := 10
 const POINTS_PER_LEVEL := 4
 const SPIN_TIME := 0.4
-const TRUCK_WINDOW := 0.3     # seconds your shoulder is lowered after pressing [
+const TRUCK_WINDOW := 0.42    # seconds your shoulder is lowered after pressing truck (2)
 const SPRINT_MULT := 1.3
 const STAMINA_DRAIN := 40.0   # per second while sprinting
 const STAMINA_REGEN := 18.0   # per second while not sprinting
 
 const STAT_KEYS := ["speed", "power", "break_tackle", "agility"]
 const QB_STAT_KEYS := ["arm", "accuracy", "mobility", "vision"]
-const STAT_NAMES := {
-	"arm": "Arm Strength",
-	"accuracy": "Accuracy",
-	"mobility": "Mobility",
-	"vision": "Vision",
-	"speed": "Speed",
-	"power": "Power",
-	"break_tackle": "Break Tackle",
-	"agility": "Agility",
-}
+const STAT_NAMES = DataSkills.STAT_NAMES   # data/skills.gd
 
-# Four leagues of 10 teams (you + 9). Make the playoffs (top 3) to move up a league.
-const LEAGUES := [
-	{"name": "Iron League", "base": 6.0, "teams": ["Ironvale Golems", "Duskwood Wolves", "Stormhold Giants", "Emberfall Drakes",
-		"Frostmere Yetis", "Saltmarsh Krakens", "Thornbridge Trolls", "Ashen Wraiths", "Goldcrest Griffins"]},
-	{"name": "Silver League", "base": 40.0, "teams": ["Blackspire Titans", "Mistral Harpies", "Cindervale Phoenixes", "Ravenmoor Banshees",
-		"Ironhide Minotaurs", "Glimmerdeep Basilisks", "Highcrag Rocs", "Venomreach Hydras", "Sunspire Lions"]},
-	{"name": "Gold League", "base": 58.0, "teams": ["Dragonmaw Wyrms", "Obsidian Sentinels", "Starfall Valkyries", "Thunderpeak Behemoths",
-		"Shadowfen Liches", "Crystalhold Colossi", "Bloodmoon Werewolves", "Skyreach Griffons", "Emberhorn Djinn"]},
-	{"name": "Legends League", "base": 78.0, "teams": ["Olympus Immortals", "Abyssal Leviathans", "Celestial Seraphs", "Eternal Pharaohs",
-		"Void Reapers", "Primordial Krakens", "Worldtree Ents", "Infernal Hellhounds", "Titanfall Colossi"]},
-]
-# Silver League: hand-built teams. Each one has a defensive identity ("style") that changes
-# how its players behave on the field, a fixed star, and a rating offset on top of the league base.
-const TEAM_STYLES := {
-	"brutes": {"name": "BRUTES", "desc": "Huge hitters. Much harder to break their tackles."},
-	"ballhawk": {"name": "BALLHAWKS", "desc": "Elite secondary. Tight coverage, jumps routes."},
-	"speed": {"name": "SPEED", "desc": "Everyone is fast. Hard to outrun to the edge."},
-	"blitz": {"name": "BLITZ", "desc": "Fires off the snap. The pocket collapses fast."},
-	"swarm": {"name": "SWARM", "desc": "Smart and relentless. Always rallying to the ball."},
-}
-const TEAM_INFO := {
-	"Blackspire Titans": {"col": Color(0.12, 0.12, 0.16), "style": "brutes", "off": 4.0,
-		"star": "Grimjaw Ironsides", "role": "DL", "num": 99, "motto": "Nothing gets past the wall."},
-	"Mistral Harpies": {"col": Color(0.55, 0.78, 0.9), "style": "ballhawk", "off": 1.0,
-		"star": "Night Viper Reyes", "role": "CB", "num": 21, "motto": "Throw it our way. Please."},
-	"Cindervale Phoenixes": {"col": Color(0.95, 0.42, 0.1), "style": "speed", "off": 2.0,
-		"star": "Blitz Achebe", "role": "S", "num": 3, "motto": "You can't outrun fire."},
-	"Ravenmoor Banshees": {"col": Color(0.35, 0.15, 0.45), "style": "blitz", "off": 0.0,
-		"star": "Ghost Draven", "role": "LB", "num": 13, "motto": "You'll hear us before you see us."},
-	"Ironhide Minotaurs": {"col": Color(0.5, 0.2, 0.12), "style": "brutes", "off": -1.0,
-		"star": "Hammerfist Okonjo", "role": "LB", "num": 54, "motto": "Head down. Charge."},
-	"Glimmerdeep Basilisks": {"col": Color(0.1, 0.55, 0.4), "style": "ballhawk", "off": 3.0,
-		"star": "Razor Nakashima", "role": "S", "num": 8, "motto": "One look and you're frozen."},
-	"Highcrag Rocs": {"col": Color(0.85, 0.75, 0.55), "style": "speed", "off": -2.0,
-		"star": "Cyclone Lindgren", "role": "CB", "num": 1, "motto": "Strike from above."},
-	"Venomreach Hydras": {"col": Color(0.4, 0.75, 0.15), "style": "swarm", "off": 5.0,
-		"star": "Wolfsbane Duval", "role": "LB", "num": 66, "motto": "Cut one down, two more show up."},
-	"Sunspire Lions": {"col": Color(0.95, 0.78, 0.2), "style": "blitz", "off": 8.0,
-		"star": "Thunder Kane", "role": "DL", "num": 91, "motto": "Kings of the Silver League."},
-}
-const STAR_FIRST := ["Grimjaw", "Vex", "Boulder", "Night Viper", "Ironclad", "Razor", "Hammerfist", "Ghost", "Tank", "Blitz",
-	"Thunder", "Dagger", "Juggernaut", "Wolfsbane", "Brick", "Cyclone"]
-const STAR_LAST := ["Thorne", "Malakai", "Okonjo", "Reyes", "Vasquez", "Kowalski", "Draven", "Achebe", "Lindgren", "Marchetti",
-	"Stone", "Blackwood", "Nakashima", "Duval", "Ironsides", "Kane"]
-const STAR_ROLES := ["LB", "LB", "S", "CB", "DL"]
-const OPPONENTS := [
-	"Ironvale Golems", "Duskwood Wolves", "Stormhold Giants", "Emberfall Drakes",
-	"Frostmere Yetis", "Saltmarsh Krakens", "Thornbridge Trolls", "Ashen Wraiths",
-	"Goldcrest Griffins", "Blackspire Titans",
-]
-const OPP_COLORS := [
-	Color(0.45, 0.45, 0.5), Color(0.38, 0.2, 0.55), Color(0.1, 0.45, 0.25), Color(0.9, 0.38, 0.1),
-	Color(0.85, 0.9, 0.95), Color(0.05, 0.5, 0.55), Color(0.4, 0.45, 0.15), Color(0.13, 0.13, 0.15),
-	Color(0.85, 0.68, 0.15), Color(0.5, 0.08, 0.12),
-]
+const LEAGUES = DataLeagues.LEAGUES   # data/leagues.gd
+const TEAM_STYLES = DataLeagues.TEAM_STYLES   # data/leagues.gd
+const TEAM_INFO = DataLeagues.TEAM_INFO   # data/leagues.gd
+const STAR_FIRST = DataLeagues.STAR_FIRST   # data/leagues.gd
+const STAR_LAST = DataLeagues.STAR_LAST   # data/leagues.gd
+const STAR_ROLES = DataLeagues.STAR_ROLES   # data/leagues.gd
+const OPPONENTS = DataLeagues.OPPONENTS   # data/leagues.gd
+const OPP_COLORS = DataLeagues.OPP_COLORS   # data/leagues.gd
 const HOME_JERSEY := Color(0.1, 0.22, 0.62)
 const HOME_HELMET := Color(0.95, 0.75, 0.15)
 const PANTS := Color(0.9, 0.9, 0.86)
 
-# Side quests: optional challenges attached to a play for bonus XP.
-const CHALLENGES := [
-	{"id": "spin_q", "text": "Side quest: spin out of a tackle", "xp": 60},
-	{"id": "break1", "text": "Side quest: break a tackle", "xp": 50},
-	{"id": "break2", "text": "Side quest: break 2 tackles on one play", "xp": 110},
-	{"id": "long", "text": "Side quest: rip off a 12+ yard run", "xp": 90},
-	{"id": "nostop", "text": "Side quest: don't get stopped at or behind the line", "xp": 40},
-]
+const CHALLENGES = DataPlaybook.CHALLENGES   # data/playbook.gd
 
 # The very first play of your career: you + one blocker vs one defender.
 const FIRST_DOWN_YDS := 30   # arcade rules: 30 yards for a first down
 const CAMP_MOMENT := {"title": "Training Camp — 1 on 1", "down": 1, "dist": 10, "ball": 40,
 	"goal": "first_down", "drill": true}
 
-# Game moments, grouped by quarter. One is picked from each group per game.
-const MOMENT_GROUPS := [
-	[
-		{"title": "1st Quarter — Opening Drive", "down": 1, "dist": 30, "ball": 25, "goal": "first_down"},
-		{"title": "1st Quarter", "down": 2, "dist": 21, "ball": 32, "goal": "first_down"},
-	],
-	[
-		{"title": "2nd Quarter", "down": 3, "dist": 9, "ball": 45, "goal": "first_down"},
-		{"title": "2nd Quarter — Red Zone", "down": 2, "dist": 18, "ball": 82, "goal": "first_down"},
-	],
-	[
-		{"title": "3rd Quarter", "down": 2, "dist": 24, "ball": 60, "goal": "first_down"},
-		{"title": "3rd Quarter — Backed Up", "down": 1, "dist": 30, "ball": 8, "goal": "first_down"},
-	],
-	[
-		{"title": "4th Quarter — Goal Line, Down by 3", "down": 3, "dist": 0, "ball": 96, "goal": "td"},
-		{"title": "4th Quarter — Ice the Game", "down": 3, "dist": 6, "ball": 38, "goal": "first_down"},
-		{"title": "4th Quarter — Down by 4, Need a Spark", "down": 1, "dist": 30, "ball": 70, "goal": "first_down"},
-	],
-]
+const MOMENT_GROUPS = DataPlaybook.MOMENT_GROUPS   # data/playbook.gd
 
-# --- Skill tree: 1 skill point per level, unlock perks in order down each branch ---
-# --- Skill trees. Every skill has ranks (max), unlocks once its parent (req) has 1+ rank,
-#     and branches into new options. row = depth, col = -1 left / 0 middle / 1 right.
-const SKILL_TREE := [
-	{"id": "elusive", "name": "ELUSIVENESS", "color": "#5fe8ff", "nodes": [
-		{"id": "quick_feet", "name": "Quick Feet", "max": 3, "req": "", "row": 0, "col": 0,
-			"desc": "Your jukes recharge faster.", "per": "-10% juke cooldown"},
-		{"id": "ankle_breaker", "name": "Ankle Breaker", "max": 5, "req": "quick_feet", "row": 1, "col": -1,
-			"desc": "Jukes fool defenders more often.", "per": "+4% whiff chance"},
-		{"id": "spin_doctor", "name": "Spin Doctor", "max": 3, "req": "quick_feet", "row": 1, "col": 1,
-			"desc": "Spins recharge faster and catch defenders from farther away.", "per": "-10% spin cooldown, +0.2 yd reach"},
-		{"id": "ghost", "name": "Ghost", "max": 3, "req": "ankle_breaker", "row": 2, "col": -1,
-			"desc": "Landing a juke or spin gives you a burst of speed.", "per": "+0.4s speed burst"},
-		{"id": "untouchable", "name": "Untouchable", "max": 3, "req": "spin_doctor", "row": 2, "col": 1,
-			"desc": "Tacklers slide off you for longer while you spin.", "per": "+0.08s spin protection"},
-		{"id": "phantom_step", "name": "PHANTOM STEP", "max": 1, "req": "ghost", "row": 3, "col": 0,
-			"desc": "Ultimate: one juke hits every defender within 4 yards, with +25% whiff chance.", "per": "Ultimate"},
-	]},
-	{"id": "power", "name": "POWER", "color": "#ff7a45", "nodes": [
-		{"id": "iron_shoulders", "name": "Iron Shoulders", "max": 3, "req": "", "row": 0, "col": 0,
-			"desc": "A bigger timing window for the truck stick.", "per": "+17% truck window"},
-		{"id": "bulldozer", "name": "Bulldozer", "max": 5, "req": "iron_shoulders", "row": 1, "col": -1,
-			"desc": "Your truck stick lands more often.", "per": "+4% truck success"},
-		{"id": "stiff_arm", "name": "Stiff Arm", "max": 5, "req": "iron_shoulders", "row": 1, "col": 1,
-			"desc": "Shrug off defenders who get a hand on you.", "per": "+4% break tackle chance"},
-		{"id": "battering_ram", "name": "Battering Ram", "max": 3, "req": "bulldozer", "row": 2, "col": -1,
-			"desc": "Trucked defenders fly farther and stay down longer.", "per": "+30% knockback, +0.3s down"},
-		{"id": "leg_drive", "name": "Leg Drive", "max": 3, "req": "stiff_arm", "row": 2, "col": 1,
-			"desc": "Keep churning for extra yards after contact.", "per": "+35% yards after contact"},
-		{"id": "earthquake", "name": "EARTHQUAKE", "max": 1, "req": "battering_ram", "row": 3, "col": -1,
-			"desc": "Ultimate: trucking a defender blasts everyone within 3 yards.", "per": "Ultimate"},
-		{"id": "unstoppable", "name": "UNSTOPPABLE", "max": 1, "req": "leg_drive", "row": 3, "col": 1,
-			"desc": "Ultimate: the first tackle attempt on every play always fails.", "per": "Ultimate"},
-	]},
-	{"id": "mental", "name": "VISION", "color": "#b388ff", "nodes": [
-		{"id": "film_study", "name": "Film Study", "max": 5, "req": "", "row": 0, "col": 0,
-			"desc": "Earn more XP from every play.", "per": "+5% XP"},
-		{"id": "hole_reader", "name": "Hole Reader", "max": 3, "req": "film_study", "row": 1, "col": -1,
-			"desc": "Your blockers hold their blocks longer.", "per": "+0.2s block time"},
-		{"id": "clutch", "name": "Clutch", "max": 3, "req": "film_study", "row": 1, "col": 1,
-			"desc": "You play bigger in the 4th quarter.", "per": "+6% all stats in Q4"},
-		{"id": "leader", "name": "LEADER", "max": 1, "req": "hole_reader", "row": 2, "col": -1,
-			"desc": "Ultimate: your teammates' simulated drives score more often.", "per": "Ultimate: +15% drive TD chance"},
-		{"id": "iron_will", "name": "Iron Will", "max": 3, "req": "clutch", "row": 2, "col": 1,
-			"desc": "Shake off hits faster when you break a tackle.", "per": "-25% slowdown after contact"},
-	]},
-]
+const SKILL_TREE = DataSkills.SKILL_TREE   # data/skills.gd
 
-const QB_SKILL_TREE := [
-	{"id": "arm", "name": "ARM", "color": "#ff7a45", "nodes": [
-		{"id": "strong_arm", "name": "Strong Arm", "max": 5, "req": "", "row": 0, "col": 0,
-			"desc": "Your throws fly faster.", "per": "+5% throw speed"},
-		{"id": "deep_shot", "name": "Deep Shot", "max": 3, "req": "strong_arm", "row": 1, "col": -1,
-			"desc": "Your receivers run deeper routes.", "per": "+1.5 yds on deep routes"},
-		{"id": "frozen_rope", "name": "Frozen Rope", "max": 3, "req": "strong_arm", "row": 1, "col": 1,
-			"desc": "Even more zip on every throw.", "per": "+6% throw speed"},
-		{"id": "bomb_squad", "name": "BOMB SQUAD", "max": 1, "req": "deep_shot", "row": 2, "col": -1,
-			"desc": "Ultimate: deep routes go 4 yds deeper and receivers run 10% faster.", "per": "Ultimate"},
-		{"id": "heavens_arrow", "name": "HEAVEN'S ARROW", "max": 1, "req": "frozen_rope", "row": 2, "col": 1,
-			"desc": "Ultimate: your passes can never be intercepted.", "per": "Ultimate"},
-	]},
-	{"id": "accuracy", "name": "ACCURACY", "color": "#5fe8ff", "nodes": [
-		{"id": "touch", "name": "Touch", "max": 5, "req": "", "row": 0, "col": 0,
-			"desc": "More of your passes get caught.", "per": "+2% completion"},
-		{"id": "placement", "name": "Ball Placement", "max": 3, "req": "touch", "row": 1, "col": -1,
-			"desc": "Throws land closer to where you aimed.", "per": "-15% throw error"},
-		{"id": "back_shoulder", "name": "Back Shoulder", "max": 3, "req": "touch", "row": 1, "col": 1,
-			"desc": "Defenders pick off fewer of your throws.", "per": "-15% interception chance"},
-		{"id": "pinpoint", "name": "Pinpoint", "max": 3, "req": "placement", "row": 2, "col": -1,
-			"desc": "Perfectly placed balls are caught more often.", "per": "+3% completion"},
-		{"id": "pre_snap", "name": "Pre-Snap Reads", "max": 3, "req": "back_shoulder", "row": 2, "col": 1,
-			"desc": "Your receivers get open faster.", "per": "+4% receiver speed"},
-		{"id": "sniper", "name": "SNIPER", "max": 1, "req": "pinpoint", "row": 3, "col": 0,
-			"desc": "Ultimate: every throw is perfectly placed, +15% completion.", "per": "Ultimate"},
-	]},
-	{"id": "scramble", "name": "SCRAMBLING", "color": "#7dff7d", "nodes": [
-		{"id": "escape_artist", "name": "Escape Artist", "max": 3, "req": "", "row": 0, "col": 0,
-			"desc": "You run faster when you scramble.", "per": "+7% scramble speed"},
-		{"id": "pocket_presence", "name": "Pocket Presence", "max": 3, "req": "escape_artist", "row": 1, "col": -1,
-			"desc": "Pass rushers take longer to reach you.", "per": "-7% rusher speed"},
-		{"id": "quick_feet", "name": "Quick Feet", "max": 3, "req": "escape_artist", "row": 1, "col": 1,
-			"desc": "Your jukes recharge faster.", "per": "-10% juke cooldown"},
-		{"id": "unstoppable", "name": "SLIPPERY", "max": 1, "req": "pocket_presence", "row": 2, "col": -1,
-			"desc": "Ultimate: the first tackle or sack attempt each play always fails.", "per": "Ultimate"},
-		{"id": "phantom_step", "name": "HOUDINI", "max": 1, "req": "quick_feet", "row": 2, "col": 1,
-			"desc": "Ultimate: one juke hits every defender within 4 yards, +25% whiff chance.", "per": "Ultimate"},
-	]},
-]
+const QB_SKILL_TREE = DataSkills.QB_SKILL_TREE   # data/skills.gd
 
-const QB_CHALLENGES := [
-	{"id": "qb_15", "text": "Side quest: complete a 15+ yard pass", "xp": 80},
-	{"id": "qb_nosack", "text": "Side quest: don't get sacked", "xp": 40},
-	{"id": "qb_complete", "text": "Side quest: complete a pass", "xp": 50},
-	{"id": "qb_scramble", "text": "Side quest: scramble for 5+ yards", "xp": 70},
-]
+const QB_CHALLENGES = DataPlaybook.QB_CHALLENGES   # data/playbook.gd
 const QB_CAMP_MOMENT := {"title": "Training Camp — Pitch and Catch", "down": 1, "dist": 10, "ball": 40,
 	"goal": "first_down", "drill": true}
 
-# Pass routes: list of (downfield, toward-the-middle) offsets from the receiver's start
-const ROUTES := {
-	"go": [Vector2(26, 0)],
-	"slant": [Vector2(3, 0), Vector2(15, 10)],
-	"out": [Vector2(8, 0), Vector2(8, -10)],
-	"post": [Vector2(10, 0), Vector2(28, 9)],
-	"curl": [Vector2(11, 0), Vector2(9, 0.5)],
-	"comeback": [Vector2(14, 0), Vector2(11, -3)],
-	"corner": [Vector2(10, 0), Vector2(24, -9)],
-	"seam": [Vector2(22, 0)],
-	"drag": [Vector2(4, 0), Vector2(5, 20)],
-	"flat": [Vector2(1, -8), Vector2(4, -14)],
-	"wheel": [Vector2(1, -7), Vector2(20, -9)],
-	"check": [Vector2(5, 0)],
-}
+const ROUTES = DataPlaybook.ROUTES   # data/playbook.gd
 
-# --- Gear shop. Bonuses add to your stats (RB keys and QB keys) ---
-const GEAR := [
-	{"id": "cleats1", "slot": "Cleats", "name": "Swift Cleats", "rarity": "Common", "price": 80, "bonus": {"speed": 4, "mobility": 4}},
-	{"id": "cleats2", "slot": "Cleats", "name": "Cleats of the Gale", "rarity": "Rare", "price": 300, "bonus": {"speed": 10, "agility": 4, "mobility": 10}},
-	{"id": "cleats3", "slot": "Cleats", "name": "Hermes Spikes", "rarity": "Legendary", "price": 900, "bonus": {"speed": 20, "agility": 10, "mobility": 20}},
-	{"id": "gloves1", "slot": "Gloves", "name": "Grip Gloves", "rarity": "Common", "price": 80, "bonus": {"break_tackle": 4, "accuracy": 4}},
-	{"id": "gloves2", "slot": "Gloves", "name": "Troll-Hide Gloves", "rarity": "Rare", "price": 300, "bonus": {"break_tackle": 10, "power": 4, "accuracy": 10}},
-	{"id": "gloves3", "slot": "Gloves", "name": "Gauntlets of the Titan", "rarity": "Legendary", "price": 900, "bonus": {"break_tackle": 20, "power": 10, "accuracy": 20}},
-	{"id": "pads1", "slot": "Pads", "name": "Iron Pads", "rarity": "Common", "price": 80, "bonus": {"power": 4, "arm": 4}},
-	{"id": "pads2", "slot": "Pads", "name": "Dragonscale Pads", "rarity": "Rare", "price": 300, "bonus": {"power": 10, "break_tackle": 4, "arm": 10}},
-	{"id": "pads3", "slot": "Pads", "name": "Juggernaut Plate", "rarity": "Legendary", "price": 900, "bonus": {"power": 22, "break_tackle": 8, "arm": 20}},
-	{"id": "helm1", "slot": "Helmet", "name": "Visor Helmet", "rarity": "Common", "price": 100, "bonus": {"agility": 4, "vision": 4}},
-	{"id": "helm2", "slot": "Helmet", "name": "Owl-Eye Helm", "rarity": "Rare", "price": 350, "bonus": {"agility": 10, "vision": 10}},
-	{"id": "helm3", "slot": "Helmet", "name": "Crown of Legends", "rarity": "Legendary", "price": 1000,
-		"bonus": {"speed": 6, "power": 6, "break_tackle": 6, "agility": 6, "arm": 6, "accuracy": 6, "mobility": 6, "vision": 6}},
-]
+const GEAR = DataSkills.GEAR   # data/skills.gd
 const RARITY_COLORS := {"Common": "#e8e8e8", "Rare": "#5fa8ff", "Epic": "#c77dff", "Legendary": "#ffa53a"}
 const MAX_ENERGY := 3
-# Recruiting quests: hit the goal, then sign the player with the Scout in town
-const RECRUITS := [
-	{"id": "blaze", "name": "Blaze Montoya", "pos": "WR", "num": 1, "lv": 4, "type": "game_yards", "target": 100,
-		"goal": "Gain 100+ yards in a single game"},
-	{"id": "thor", "name": "Thor Bjornsson", "pos": "OL", "num": 70, "lv": 4, "type": "broken", "target": 10,
-		"goal": "Break 10 tackles (career)"},
-	{"id": "deacon", "name": "Deacon Price", "pos": "TE", "num": 85, "lv": 4, "type": "wins", "target": 3,
-		"goal": "Win 3 games"},
-	{"id": "kai", "name": "Kai 'Lightning' Nakamura", "pos": "RB", "num": 26, "lv": 5, "type": "tds", "target": 5,
-		"goal": "Score 5 touchdowns (career)"},
-	{"id": "mountain", "name": "Mountain Mbeki", "pos": "FB", "num": 45, "lv": 5, "type": "level", "target": 8,
-		"goal": "Reach level 8"},
-	{"id": "silk", "name": "Silk Delgado", "pos": "WR", "num": 13, "lv": 6, "type": "wins", "target": 6,
-		"goal": "Win 6 games"},
-]
+const RECRUITS = DataRoster.RECRUITS   # data/roster.gd
 const SCOUT_SPOT := Vector2(-6.0, -14.0)
 const STAT_COLORS := {"speed": Color(0.3, 0.9, 1.0), "power": Color(1.0, 0.5, 0.2), "break_tackle": Color(1.0, 0.3, 0.35),
 	"agility": Color(0.4, 1.0, 0.5), "arm": Color(1.0, 0.5, 0.2), "accuracy": Color(0.3, 0.9, 1.0),
 	"mobility": Color(0.4, 1.0, 0.5), "vision": Color(0.75, 0.55, 1.0)}
-const DEPTH_GROUPS := [
-	{"label": "QB", "name": "Quarterbacks", "pos": "QB", "slots": ["QB"]},
-	{"label": "HB", "name": "Halfbacks", "pos": "RB", "slots": ["RB"]},
-	{"label": "FB", "name": "Fullbacks", "pos": "FB", "slots": ["FB"]},
-	{"label": "WR", "name": "Wide Receivers", "pos": "WR", "slots": ["WR1", "WR2"]},
-	{"label": "TE", "name": "Tight Ends", "pos": "TE", "slots": ["TE"]},
-	{"label": "OL", "name": "Offensive Line", "pos": "OL", "slots": ["LT", "LG", "C", "RG", "RT"]},
-]
+const DEPTH_GROUPS = DataRoster.DEPTH_GROUPS   # data/roster.gd
 
-# --- Your teammates (you meet them in town and can upgrade them) ---
-const TEAMMATES := [
-	{"id": "coach", "name": "Coach Marla Stone", "pos": "Head Coach", "num": -1, "spot": Vector2(-3.5, -6.0),
-		"lines": [
-			"Every great back started slow. The difference is what you do between Sundays.",
-			"Your line is only as good as the gold you put into it. Talk to them.",
-			"Read the blocks. Stay behind your big men, then hit the hole.",
-			"Juke the fast ones, truck the small ones, spin out of the grabbers.",
-		]},
-	{"id": "tomas", "name": "Big Tomas", "pos": "Center", "num": 55, "spot": Vector2(5.5, -3.0),
-		"lines": [
-			"I snap the ball, then I go find the middle linebacker. He hates me.",
-			"Upgrade me and I'll get to that linebacker faster and hold him longer.",
-			"My grandma makes the best stew in Hearthfield. Don't tell the cook.",
-		]},
-	{"id": "ox", "name": "Ox Okafor", "pos": "Left Tackle", "num": 72, "spot": Vector2(-8.0, 2.0),
-		"lines": [
-			"Nobody gets around the left edge. Nobody.",
-			"I've been blocking since I could walk. Before that I just sat on people.",
-			"Invest in me and those edge rushers will be eating grass.",
-		]},
-	{"id": "moose", "name": "Moose Lindqvist", "pos": "Left Guard", "num": 66, "spot": Vector2(-6.5, 7.5),
-		"lines": [
-			"Run behind me and you'll find a hole big enough to drive a wagon through.",
-			"I lift the blacksmith's anvil every morning. Some days it lifts me.",
-			"A little gold for the training hall and I'll hold my block all day.",
-		]},
-	{"id": "hammer", "name": "Hammer Reyes", "pos": "Right Guard", "num": 63, "spot": Vector2(7.5, 7.0),
-		"lines": [
-			"They call me Hammer because I hit things. Mostly defensive tackles.",
-			"You get the glory, I get the bruises. That's the deal.",
-			"Upgrade me and I'll stop giving up so much ground.",
-		]},
-	{"id": "tiny", "name": "Tiny Brooks", "pos": "Right Tackle", "num": 69, "spot": Vector2(9.0, 1.0),
-		"lines": [
-			"I'm not tiny. It's a joke. Everyone laughs. I don't.",
-			"Right side's locked down. Mostly. Sometimes.",
-			"Train me up and that right side becomes a wall.",
-		]},
-	{"id": "duke", "name": "Duke Calloway", "pos": "Fullback", "num": 44, "spot": Vector2(2.0, 9.5),
-		"lines": [
-			"I lead, you follow. I'll find you a linebacker to hit.",
-			"Stay on my hip until I make contact, then cut off my block.",
-			"More training means I hold that linebacker longer. You'll feel it.",
-		]},
-]
-# Full roster (you are "you"). Starters are set in the Team screen (M).
-const BASE_ROSTER := [
-	{"id": "ace", "name": "Ace Maddox", "pos": "QB", "num": 7, "lv": 1},
-	{"id": "marcus", "name": "Marcus Hale", "pos": "QB", "num": 12, "lv": 2},
-	{"id": "rocket", "name": "Rocket Ruiz", "pos": "RB", "num": 28, "lv": 1},
-	{"id": "duke", "name": "Duke Calloway", "pos": "FB", "num": 44, "lv": 1},
-	{"id": "bo", "name": "Bo Whitfield", "pos": "FB", "num": 38, "lv": 2},
-	{"id": "ox", "name": "Ox Okafor", "pos": "OL", "num": 72, "lv": 1},
-	{"id": "moose", "name": "Moose Lindqvist", "pos": "OL", "num": 66, "lv": 1},
-	{"id": "tomas", "name": "Big Tomas", "pos": "OL", "num": 55, "lv": 1},
-	{"id": "hammer", "name": "Hammer Reyes", "pos": "OL", "num": 63, "lv": 1},
-	{"id": "tiny", "name": "Tiny Brooks", "pos": "OL", "num": 69, "lv": 1},
-	{"id": "rook", "name": "Rook Patel", "pos": "OL", "num": 61, "lv": 2},
-	{"id": "gus", "name": "Gus Ferreira", "pos": "OL", "num": 77, "lv": 1},
-	{"id": "jet", "name": "Jet Okonkwo", "pos": "WR", "num": 11, "lv": 1},
-	{"id": "slim", "name": "Slim Carter", "pos": "WR", "num": 84, "lv": 1},
-	{"id": "zip", "name": "Zip Dumont", "pos": "WR", "num": 17, "lv": 2},
-	{"id": "brick", "name": "Brick Halvorsen", "pos": "TE", "num": 88, "lv": 1},
-	{"id": "hank", "name": "Hank Moreau", "pos": "TE", "num": 81, "lv": 2},
-]
+const TEAMMATES = DataRoster.TEAMMATES   # data/roster.gd
+const BASE_ROSTER = DataRoster.BASE_ROSTER   # data/roster.gd
 const SLOTS := ["QB", "RB", "FB", "LT", "LG", "C", "RG", "RT", "WR1", "WR2", "TE"]
 const SLOT_POS := {"QB": "QB", "RB": "RB", "FB": "FB", "LT": "OL", "LG": "OL", "C": "OL", "RG": "OL",
 	"RT": "OL", "WR1": "WR", "WR2": "WR", "TE": "TE"}
@@ -953,6 +683,7 @@ func collect_meshes(n: Node, out: Array) -> void:
 
 ## Real animated player: the Quaternius model + helmet and pads on its bones.
 func make_model_figure(jersey: Color, helmet: Color, number: int, parent: Node3D = null) -> Dictionary:
+	var chest_root: Node3D = null
 	var root := Node3D.new()
 	(parent if parent else figures_root).add_child(root)
 	var body := Node3D.new()
@@ -1016,8 +747,9 @@ func make_model_figure(jersey: Color, helmet: Color, number: int, parent: Node3D
 		croot.scale = Vector3.ONE / f
 		chest.add_child(croot)
 		add_mesh(croot, box(0.78, 0.22, 0.46), inked(jersey, 0.6, 0.0, 0.025), Vector3(0, 0.22, 0))
+		chest_root = croot
 
-	# Jersey numbers, front and back
+	# Jersey numbers, front and back. On the chest bone so they move with jumps and dives.
 	for facing in ([] if number < 0 else [-90.0, 90.0]):
 		var n := Label3D.new()
 		n.text = str(number)
@@ -1026,9 +758,15 @@ func make_model_figure(jersey: Color, helmet: Color, number: int, parent: Node3D
 		n.outline_size = 8
 		n.modulate = Color.WHITE if jersey.get_luminance() < 0.6 else Color(0.1, 0.1, 0.1)
 		n.double_sided = false
-		n.rotation_degrees = Vector3(0, facing, 0)
-		n.position = Vector3(0.22 * (1.0 if facing > 0 else -1.0), 1.3, 0)
-		body.add_child(n)
+		if chest_root:
+			var front: bool = facing > 0
+			n.rotation_degrees = Vector3(0, 0.0 if front else 180.0, 0)
+			n.position = Vector3(0, -0.02, 0.25 if front else -0.25)
+			chest_root.add_child(n)
+		else:
+			n.rotation_degrees = Vector3(0, facing, 0)
+			n.position = Vector3(0.22 * (1.0 if facing > 0 else -1.0), 1.3, 0)
+			body.add_child(n)
 
 	var ap := find_node_of(model, "AnimationPlayer") as AnimationPlayer
 	for key in ["run", "idle", "block", "jump"]:
@@ -1238,7 +976,7 @@ func build_ui() -> void:
 
 	controls = Label.new()
 	style_label(controls, 15, true)
-	controls.text = field_controls()
+	set_controls(field_controls())
 
 	stamina_bar = ProgressBar.new()
 	stamina_bar.max_value = 100.0
@@ -1272,6 +1010,25 @@ func build_ui() -> void:
 	dsb.set_content_margin_all(22)
 	dialog_label.add_theme_stylebox_override("normal", dsb)
 	dialog_label.hide()
+	# Speaker name plate: gold tab sitting on the dialogue box (GL-002)
+	speaker_plate = Label.new()
+	speaker_plate.add_theme_font_size_override("font_size", 20)
+	speaker_plate.add_theme_color_override("font_color", Color(0.08, 0.05, 0.02))
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = GOLD_TXT
+	psb.set_corner_radius_all(8)
+	psb.content_margin_left = 14
+	psb.content_margin_right = 14
+	psb.content_margin_top = 4
+	psb.content_margin_bottom = 4
+	speaker_plate.add_theme_stylebox_override("normal", psb)
+	speaker_plate.position = Vector2(18, -22)
+	speaker_plate.visible = false
+	dialog_label.add_child(speaker_plate)
+	var clear_plate := func() -> void:
+		if not dialog_label.visible:
+			speaker_plate.visible = false
+	dialog_label.visibility_changed.connect(clear_plate)
 	layer.add_child(dialog_label)
 
 	center = Label.new()
@@ -1372,7 +1129,7 @@ func show_menu() -> void:
 	endzone_label.text = "GRIDIRON LEGENDS"
 	los_line.visible = false
 	fd_line.visible = false
-	controls.text = ""
+	set_controls("")
 	hud.text = ""
 	hud_panel.visible = false
 	show_center(menu_text())
@@ -1382,6 +1139,7 @@ func show_menu() -> void:
 
 func start_career(p: String) -> void:
 	career_pos = p
+	tips_seen = {}
 	if p == "QB":
 		stats = {"arm": 1, "accuracy": 1, "mobility": 1, "vision": 1}
 	else:
@@ -1394,10 +1152,42 @@ func start_career(p: String) -> void:
 	los_line.visible = true
 
 
+# Controls help: hidden behind [H] so it doesn't cover the HUD (short hints like "Enter: next" always show)
+var controls_src := ""
+var controls_open := false
+
+
+func set_controls(t: String) -> void:
+	controls_src = t
+	refresh_controls()
+
+
+func refresh_controls() -> void:
+	if controls == null:
+		return
+	if controls_src == "" or controls_src.length() < 60:
+		controls.text = controls_src
+	elif controls_open:
+		var parts := PackedStringArray()
+		for bit in controls_src.split("   "):
+			if bit.strip_edges() != "":
+				parts.append(bit.strip_edges())
+		controls.text = "\n".join(parts) + "\n[H] Hide"
+	elif controls_src.contains("Gate up north"):
+		controls.text = "Next game: walk to the gate up north     [H] Controls"
+	else:
+		controls.text = "[H] Controls"
+
+
+func toggle_controls_help() -> void:
+	controls_open = not controls_open
+	refresh_controls()
+
+
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   Win: -"
-	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T   God: G   999: 9 (outside plays)   Win: -"
+		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
+	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 
 
 func skill_tree() -> Array:
@@ -1700,10 +1490,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		k = KEY_0 + (k - KEY_KP_0)
 	elif k == KEY_KP_ENTER:
 		k = KEY_ENTER
-	if k == KEY_G:
+	if k == KEY_H and state not in ["menu", "name_entry"]:
+		toggle_controls_help()
+		return
+	# Testing cheats: only in debug builds (running from the editor), never in an exported game
+	if k == KEY_G and OS.is_debug_build():
 		toggle_god_mode()
 		return
-	if k == KEY_9 and state != "play":   # 9 is the Ultimate during a play
+	if k == KEY_9 and state != "play" and OS.is_debug_build():   # 9 is the Ultimate during a play
 		toggle_max_stats()
 		return
 	if state == "menu":
@@ -1727,16 +1521,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		var nb := skill_tree().size()
 		match k:
 			KEY_W, KEY_UP:
-				tree_sel_n = maxi(tree_sel_n - 1, 0)
-				refresh_tree()
+				tree_move(0, -1)
 			KEY_S, KEY_DOWN:
-				tree_sel_n = mini(tree_sel_n + 1, path_nodes(tree_sel_b).size() - 1)
-				refresh_tree()
+				tree_move(0, 1)
 			KEY_A, KEY_LEFT:
+				tree_move(-1, 0)
+			KEY_D, KEY_RIGHT:
+				tree_move(1, 0)
+			KEY_Q:
 				tree_sel_b = (tree_sel_b - 1 + nb) % nb
 				tree_sel_n = first_open_node(tree_sel_b)
 				refresh_tree()
-			KEY_D, KEY_RIGHT:
+			KEY_E:
 				tree_sel_b = (tree_sel_b + 1) % nb
 				tree_sel_n = first_open_node(tree_sel_b)
 				refresh_tree()
@@ -1848,8 +1644,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_1:
 			dialog_line += 1
 			show_dialog()
-		elif k == KEY_3 and BOND_CHARS.has(did):
-			hang_out(did)
+		elif (k == KEY_2 or k == KEY_3) and BOND_CHARS.has(did):
+			hang_out(did)   # options are numbered in order: 1 talk, 2 hang out
 		elif k == KEY_2 and not BOND_CHARS.has(did):
 			try_upgrade()
 		elif k == KEY_E or k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_ESCAPE:
@@ -1955,7 +1751,9 @@ func _process(delta: float) -> void:
 	controls.position = Vector2(get_viewport().get_visible_rect().size.x - controls.size.x - 16.0, 12.0)
 	if gui_root and gui_root.visible:
 		controls.position.y = 92.0   # sit under the scoreboard
-	controls.visible = controls.text != ""
+	controls.visible = controls.text != "" and not dialog_label.visible
+	if speaker_plate and speaker_plate.visible and not dialog_label.text.begins_with("\n"):
+		speaker_plate.visible = false   # the box is showing something other than a cutscene line
 	if center.visible:
 		center.position = (get_viewport().get_visible_rect().size - center.size) * 0.5
 	var vps := get_viewport().get_visible_rect().size
@@ -2055,6 +1853,7 @@ func update_play(delta: float) -> void:
 		truck_window -= delta
 		if truck_window <= 0.0 and not truck_hit:
 			slow_timer = maxf(slow_timer, 0.3)   # lunged at nothing: lose a step
+			popup(pos, "TOO EARLY", Color(1.0, 0.75, 0.4))
 
 	var input := ai_carrier_input(delta) if ai_carrier else read_move_input()
 	sprinting = false   # you're always running full speed now
@@ -2405,6 +2204,7 @@ func try_truck() -> void:
 	truck_window = TRUCK_WINDOW * (1.0 + 0.17 * rank("iron_shoulders"))
 	truck_hit = false
 	truck_cd = 0.15 if god_mode else maxf(1.8 - stat_val("power") * 0.008, 0.8)
+	popup(pos, "SHOULDER DOWN", Color(1.0, 0.55, 0.25))
 
 
 ## Returns true if you trucked him (he goes flying), false if he stood you up.
@@ -2443,7 +2243,7 @@ func do_truck(d: Dictionary) -> bool:
 			popup(pos, "EARTHQUAKE!", Color(1.0, 0.3, 0.1))
 			cam_shake = 0.7
 		return true
-	popup(dp, "stood up!", Color(1, 0.6, 0.6))
+	popup(dp, "STOOD UP! (needs more Power)", Color(1, 0.6, 0.6))
 	return false
 
 
@@ -2457,7 +2257,7 @@ func update_move_ui() -> void:
 	var j := "READY" if juke_cd <= 0.0 else "%.1fs" % juke_cd
 	var sp := "READY" if spin_cd <= 0.0 else "%.1fs" % spin_cd
 	var tr := "READY" if truck_cd <= 0.0 else "%.1fs" % truck_cd
-	moves_label.text = "Spin (;): %s     Truck ([): %s" % [sp, tr]
+	moves_label.text = "Spin (1): %s     Truck (2): %s" % [sp, tr]
 	if career_pos == "QB" and pass_state == "qb_pocket":
 		var parts := []
 		for r in receivers:
@@ -2669,7 +2469,7 @@ func challenge_done(id: String, yards: int) -> bool:
 # ================================================================== progression
 
 func xp_to_next() -> int:
-	return 120 + (level - 1) * 40
+	return 150 + (level - 1) * 90   # steeper curve: one game is a level or two, not seven (GL-027)
 
 
 func add_xp(amount: int) -> int:
@@ -2730,7 +2530,7 @@ func spawn_players() -> void:
 	qb_fig = {}
 
 	# You
-	rb_fig = make_hero(22)
+	rb_fig = make_hero(JOSH_NUM)
 	rb_ring_mat = StandardMaterial3D.new()
 	rb_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var ring := TorusMesh.new()
@@ -2738,7 +2538,7 @@ func spawn_players() -> void:
 	ring.outer_radius = 0.85
 	if career_pos == "QB":
 		(rb_fig["root"] as Node3D).queue_free()
-		rb_fig = make_hero(7)
+		rb_fig = make_hero(JOSH_NUM)
 	var rmi := add_mesh(rb_fig["root"], ring, rb_ring_mat, Vector3(0, 0.03, 0))
 	rmi.scale = Vector3(1, 0.15, 1)
 	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -3030,7 +2830,7 @@ func gear_by_id(id: String) -> Dictionary:
 
 func player_info(id: String) -> Dictionary:
 	if id == "you":
-		return {"id": "you", "name": "YOU", "pos": career_pos, "num": 7 if career_pos == "QB" else 22, "lv": level}
+		return {"id": "you", "name": "JOSH", "pos": career_pos, "num": JOSH_NUM, "lv": level}
 	for r in roster:
 		if r["id"] == id:
 			return r
@@ -3209,9 +3009,7 @@ func build_town() -> void:
 	var stag := Label3D.new()
 	stag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	stag.text = "Scout Ines Ortega\nRECRUITING"
-	stag.font_size = 48
-	stag.pixel_size = 0.008
-	stag.outline_size = 10
+	small_tag(stag)
 	stag.modulate = Color(1.0, 0.6, 0.4)
 	stag.position = Vector3(SCOUT_SPOT.x, 2.75, SCOUT_SPOT.y)
 	town_root.add_child(stag)
@@ -3219,7 +3017,7 @@ func build_town() -> void:
 	town_spots.append({"kind": "scout", "name": "Scout", "pos": SCOUT_SPOT + Vector2(1.2, 0.8)})
 
 	# Your player in town
-	town_rb = make_hero(22, town_root)
+	town_rb = make_hero(JOSH_NUM, town_root)
 
 	# Teammates
 	for m in TEAMMATES:
@@ -3228,9 +3026,7 @@ func build_town() -> void:
 			Color(0.1, 0.1, 0.1) if is_coach else HOME_HELMET, int(m["num"]), town_root)
 		var tag := Label3D.new()
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		tag.font_size = 48
-		tag.pixel_size = 0.008
-		tag.outline_size = 10
+		small_tag(tag)
 		tag.position = Vector3((m["spot"] as Vector2).x, 2.75, (m["spot"] as Vector2).y)
 		town_root.add_child(tag)
 		var entry := {"data": m, "fig": fig, "tag": tag}
@@ -3404,7 +3200,7 @@ func go_to_town() -> void:
 	town_pos = Vector2(0, 10)
 	town_vel = Vector2.ZERO
 	(town_rb["root"] as Node3D).rotation.y = PI * 0.5
-	controls.text = "Move: WASD   Talk: E   Team: M   Stats: K   Build: P   Tree: T   (Gate up north = next game)"
+	set_controls("Move: WASD   Talk: E   Team: M   Stats: K   Build: P   Tree: T   (Gate up north = next game)")
 	refresh_tags()
 	update_hud()
 	update_camera(0.0, true)
@@ -3419,7 +3215,7 @@ func leave_town() -> void:
 	figures_root.visible = true
 	los_line.visible = true
 	set_town_lighting(false)
-	controls.text = field_controls()
+	set_controls(field_controls())
 	next_game()
 
 
@@ -4175,7 +3971,7 @@ func profile_panel(show_gear: bool) -> PanelContainer:
 	frame.add_child(face)
 	pc.add_child(frame)
 	lv.add_child(pc)
-	lv.add_child(hdr("YOU  #%d" % (7 if career_pos == "QB" else 22), 26, Color.WHITE))
+	lv.add_child(hdr("JOSH  #%d" % JOSH_NUM, 26, Color.WHITE))
 	lv.add_child(hdr("QUARTERBACK" if career_pos == "QB" else "RUNNING BACK", 15, GOLD_TXT))
 	var lr := HBoxContainer.new()
 	var ll := hdr("LV. %d" % level, 15, Color.WHITE)
@@ -4238,6 +4034,51 @@ func bottom_points(label: String, n: int) -> PanelContainer:
 
 
 ## Branching skill tree with ranks: profile | graph | selected skill.
+## Arrow keys / WASD move to the nearest skill in that direction (GL-034).
+## Up/down: the row above/below in this path. Left/right: the next skill on this row,
+## or into the next path when you're at the edge.
+func tree_move(dx: int, dy: int) -> void:
+	var nodes := path_nodes(tree_sel_b)
+	if nodes.is_empty():
+		return
+	var cur: Dictionary = nodes[clampi(tree_sel_n, 0, nodes.size() - 1)]
+	var row := int(cur["row"])
+	var col := float(cur["col"])
+	var best := -1
+	var best_d := 999.0
+	for i in nodes.size():
+		var nd: Dictionary = nodes[i]
+		var r := int(nd["row"])
+		var c := float(nd["col"])
+		if dy != 0 and r == row + dy:
+			var d := absf(c - col)
+			if d < best_d:
+				best_d = d
+				best = i
+		elif dx != 0 and r == row and signf(c - col) == float(dx):
+			var d2 := absf(c - col)
+			if d2 < best_d:
+				best_d = d2
+				best = i
+	if best >= 0:
+		tree_sel_n = best
+	elif dx != 0:
+		var nb := skill_tree().size()
+		tree_sel_b = (tree_sel_b + dx + nb) % nb
+		# land on the same row in the new path if it has one
+		var nn := path_nodes(tree_sel_b)
+		tree_sel_n = first_open_node(tree_sel_b)
+		var bd := 999.0
+		for i in nn.size():
+			var nd2: Dictionary = nn[i]
+			if int(nd2["row"]) == row:
+				var d3 := absf(float(nd2["col"]) + float(dx) * 2.0)   # enter from the near side
+				if d3 < bd:
+					bd = d3
+					tree_sel_n = i
+	refresh_tree()
+
+
 func refresh_tree() -> void:
 	clear_children(tree_panel)
 	var tree := skill_tree()
@@ -4349,16 +4190,17 @@ func refresh_tree() -> void:
 				inner.position = c - Vector2(r, r)
 				inner.size = Vector2(r * 2.0, r * 2.0)
 				graph.add_child(inner)
-			var nm := mk_label(String(nd["name"]), 13, Color.WHITE if not locked else Color(0.6, 0.64, 0.72), 3)
+			# Name under the node, wrapped to fit (GL-035); rank to the right so lines don't cross it
+			var nm := mk_label(String(nd["name"]), 12, Color.WHITE if not locked else Color(0.6, 0.64, 0.72), 3)
 			nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			nm.position = c + Vector2(-60, r + 2)
-			nm.size = Vector2(120, 18)
-			nm.clip_text = true
+			nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			nm.position = c + Vector2(-46, r + 1)
+			nm.size = Vector2(92, 32)
 			graph.add_child(nm)
 			var rkl := hdr("%d/%d" % [rk, mx], 11, GOLD_TXT if rk > 0 else Color(0.55, 0.6, 0.7))
-			rkl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			rkl.position = c + Vector2(-30, r + 19)
-			rkl.size = Vector2(60, 14)
+			rkl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			rkl.position = c + Vector2(r + 3, -8)
+			rkl.size = Vector2(34, 14)
 			graph.add_child(rkl)
 	body.add_child(mid)
 
@@ -4446,7 +4288,7 @@ func refresh_tree() -> void:
 	bot.add_child(rs)
 	bot.add_child(gold_button("DONE   [T]", true, Vector2(330, 70)))
 	root.add_child(bot)
-	var hint := mk_label("W/S  pick a skill     A/D  switch path     ENTER  rank up     1-%d  quick-upgrade a path" % tree.size(), 13, Color(0.6, 0.66, 0.78), 2)
+	var hint := mk_label("ARROWS / WASD  move     Q / E  switch path     ENTER  rank up     1-%d  quick-upgrade a path" % tree.size(), 13, Color(0.6, 0.66, 0.78), 2)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(hint)
 	tree_panel.reset_size()
@@ -4498,16 +4340,7 @@ func respec() -> void:
 
 # ================================================================== player build screen (P)
 
-const STAT_DESC := {
-	"speed": "Your top running speed. Outrun pursuit and turn the corner.",
-	"power": "Yards after contact, less slowdown on hits, and a stronger truck stick.",
-	"break_tackle": "Your chance to bounce off a defender who gets to you.",
-	"agility": "Sharper cuts, better jukes and spins, and faster move cooldowns.",
-	"arm": "How fast your throws fly. Fast balls are harder to break up.",
-	"accuracy": "How close your throws land to the target, and fewer picks.",
-	"mobility": "Your speed and agility when you scramble out of the pocket.",
-	"vision": "Better reads: more of your passes get completed.",
-}
+const STAT_DESC = DataSkills.STAT_DESC   # data/skills.gd
 
 
 func build_build_ui(layer: CanvasLayer) -> void:
@@ -5431,6 +5264,7 @@ func check_recruits() -> void:
 
 func show_scout(extra: String) -> void:
 	var t := "SCOUT INES ORTEGA  —  Recruiting\n\n\"Ball out and the best players in the land will want to join you. Hit a goal, then come sign them.\"\n"
+	t += "How it works: each player wants to see you reach a career goal. When it's done he's READY, and signing him is free.\nHe joins your bench at his position: start him in the Depth Chart (M).\n"
 	for i in RECRUITS.size():
 		var q: Dictionary = RECRUITS[i]
 		var status := ""
@@ -5845,10 +5679,8 @@ func apply_star() -> void:
 	var tag := Label3D.new()
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.no_depth_test = true
-	tag.text = "STAR\n%s" % team["star"]
-	tag.font_size = 54
-	tag.pixel_size = 0.009
-	tag.outline_size = 14
+	tag.text = "★ %s" % team["star"]
+	small_tag(tag)
 	tag.modulate = Color(1.0, 0.82, 0.2)
 	tag.position = Vector3(0, 2.75, 0)
 	root.add_child(tag)
@@ -5863,6 +5695,14 @@ func apply_star() -> void:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	star_extras(target)
 
+
+
+## World-space name tags: a fixed, small size on screen however close the camera gets.
+func small_tag(t: Label3D) -> void:
+	t.fixed_size = true
+	t.font_size = 40
+	t.pixel_size = 0.0009
+	t.outline_size = 10
 
 
 func opp_style() -> String:
@@ -5905,11 +5745,8 @@ func style_line() -> String:
 
 # ================================================================== league stats, leaders, history
 
-const GEN_FIRST := ["Jax", "Talon", "Rhett", "Bram", "Cole", "Dax", "Orin", "Kade", "Silas", "Mako", "Theo", "Zane",
-	"Ronan", "Fitz", "Gage", "Ike", "Nash", "Quill", "Rook", "Bodhi", "Cyrus", "Dorian", "Ezra"]
-const GEN_LAST := ["Stormborn", "Ashford", "Blackwell", "Crane", "Dunmore", "Everhart", "Frost", "Graves", "Holt",
-	"Ironwood", "Keel", "Lockhart", "Marlow", "North", "Oakes", "Pike", "Quarry", "Ravensworth", "Steel", "Thorne",
-	"Vale", "Whitlock", "Yarrow", "Zephyr"]
+const GEN_FIRST = DataLeagues.GEN_FIRST   # data/leagues.gd
+const GEN_LAST = DataLeagues.GEN_LAST   # data/leagues.gd
 
 var league_players := {}   # id -> {name, pos, team}
 var league_stats := {}     # id -> season stats for players on other teams
@@ -6130,7 +5967,7 @@ const SAVE_KEYS := ["stats", "level", "xp", "points", "gold", "mate_lv", "lineup
 	"game_wins", "in_camp", "tree_points", "perks", "league_players", "league_stats", "history", "season_champion",
 	"your_finish", "loot_items", "loot_counter", "trophies", "drill_best", "rival", "rival_team", "rival_w",
 	"rival_l", "ult", "awards_done_season", "interview_done", "games_played", "park_done",
-	"bonds", "bond_week", "bond_perks", "story_seen"]
+	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen"]
 
 var town_save_t := 0.0
 
@@ -6319,6 +6156,7 @@ func update_fx(delta: float) -> void:
 
 func features_process(delta: float) -> void:
 	var real := delta / maxf(Engine.time_scale, 0.01)
+	update_tip(real)
 	update_fx(delta)
 	crowd_hype = maxf(crowd_hype - real * 0.25, 0.15 if state in ["play", "pre_snap", "after_play"] else 0.05)
 	if crowd_mat:
@@ -6475,49 +6313,6 @@ func on_tackled(d: Dictionary) -> void:
 
 var stiff_t := 0.0
 var catch_grace := 0.0
-
-
-## Bends the right arm toward a direction (used for the stiff arm), on top of the animation.
-class StiffArm extends SkeletonModifier3D:
-	var weight := 0.0
-	var target := 0.0
-	var dir := Vector3(1, 0, 0)   # world space
-
-	func _process_modification_with_delta(delta: float) -> void:
-		weight = move_toward(weight, target, delta * 9.0)
-		if weight <= 0.01:
-			return
-		var sk := get_skeleton()
-		if sk == null:
-			return
-		var ia := sk.find_bone("RightArm")
-		for alt in ["mixamorig_RightArm", "mixamorig:RightArm"]:
-			if ia < 0:
-				ia = sk.find_bone(alt)
-		if ia < 0:
-			ia = sk.find_bone("UpperArm_R")
-		var ifa := sk.find_bone("RightForeArm")
-		for alt in ["mixamorig_RightForeArm", "mixamorig:RightForeArm"]:
-			if ifa < 0:
-				ifa = sk.find_bone(alt)
-		if ifa < 0:
-			ifa = sk.find_bone("Forearm_R")
-		if ia < 0 or ifa < 0:
-			return
-		var want := (sk.global_transform.affine_inverse().basis * dir).normalized()
-		var ga := sk.get_bone_global_pose(ia)
-		var gf := sk.get_bone_global_pose(ifa)
-		var cur_dir := (gf.origin - ga.origin).normalized()
-		if cur_dir.length() < 0.5 or want.length() < 0.5:
-			return
-		var q := Quaternion(cur_dir, want)
-		q = Quaternion.IDENTITY.slerp(q, weight)
-		var new_basis := Basis(q) * ga.basis
-		var par := sk.get_bone_parent(ia)
-		var pb := sk.get_bone_global_pose(par).basis if par >= 0 else Basis.IDENTITY
-		sk.set_bone_pose_rotation(ia, (pb.inverse() * new_basis).get_rotation_quaternion())
-		var rest_q := sk.get_bone_rest(ifa).basis.get_rotation_quaternion()
-		sk.set_bone_pose_rotation(ifa, sk.get_bone_pose_rotation(ifa).slerp(rest_q, weight))
 
 
 func after_spawn() -> void:
@@ -7392,9 +7187,7 @@ func build_town_extras() -> void:
 	(rival_fig["root"] as Node3D).rotation.y = -PI * 0.25
 	rival_tag = Label3D.new()
 	rival_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	rival_tag.font_size = 48
-	rival_tag.pixel_size = 0.008
-	rival_tag.outline_size = 10
+	small_tag(rival_tag)
 	rival_tag.modulate = Color(1.0, 0.4, 0.35)
 	rival_tag.position = Vector3(-13, 2.75, 9)
 	town_root.add_child(rival_tag)
@@ -7405,7 +7198,8 @@ func on_town_arrive() -> void:
 	set_music("town", -9.0, 2.0)
 	goku_petted = false
 	goku_pos = town_pos + Vector2(1.6, 1.4)
-	controls.text += "   Pet Goku: F   Bonds: B"
+	set_controls(controls_src + "   Pet Goku: F   Bonds: B")
+	town_tips()
 	atmosphere_off()
 	set_town_lighting(true)
 	celebrate_t = 0.0
@@ -7517,26 +7311,7 @@ func hall_text() -> String:
 
 # ---------------------------------------------------------------- random events
 
-const EVENTS := [
-	{"id": "press", "title": "PRESS CONFERENCE",
-		"text": "A reporter shoves a mic in your face: \"What do you have to say about your next opponent?\"",
-		"opts": ["\"We respect them. We'll be ready.\"  (team focus: +5% stats next game)",
-			"\"They can't stop me. Nobody can.\"  (ultimate meter starts half full)",
-			"\"Shout out to the fans! Come watch!\"  (endorsement money: +gold)"]},
-	{"id": "injury", "title": "INJURY SCARE",
-		"text": "You tweaked your hamstring at practice. The team trainer wants to look at it.",
-		"opts": ["Pay a private trainer  (-120 gold, no harm done)", "Rest it  (-1 energy)", "Play through it  (-10% stats next game)"]},
-	{"id": "offer", "title": "CONTRACT OFFER",
-		"text": "A rival club sends an agent to Hearthfield: \"Come play for us. We'll make you rich.\"",
-		"opts": ["Stay loyal to the Legends  (teammates fired up: +8% stats next game)",
-			"Use it as leverage  (the Legends pay you a bonus: +gold)", "Ask for gear instead  (random Rare+ loot)"]},
-	{"id": "fans", "title": "FAN DAY",
-		"text": "Kids from the Hearthfield youth league are waiting outside the Golden Mug.",
-		"opts": ["Run a free clinic for them  (-1 energy, +150 XP)", "Sign autographs  (+80 gold)", "Sneak out the back"]},
-	{"id": "beef", "title": "LOCKER ROOM BEEF",
-		"text": "Two of your linemen are arguing about who blew the last block. The room is getting heated.",
-		"opts": ["Call a team meeting  (+5% stats next game)", "Take the blame yourself  (a lineman gains a level)", "Stay out of it"]},
-]
+const EVENTS = DataStory.EVENTS   # data/story.gd
 
 
 func start_event() -> void:
@@ -7624,13 +7399,7 @@ func resolve_event(i: int) -> void:
 
 # ---------------------------------------------------------------- PROVING GROUNDS (mini-games)
 
-const DRILLS := {
-	"dash": {"name": "40-Yard Dash", "desc": "Run 40 yards as fast as you can. Speed is everything."},
-	"gauntlet": {"name": "Gauntlet", "desc": "Six defenders, 45 yards. Spin and blink past them. 3 hits and you're out."},
-	"smash": {"name": "Dummy Smash", "desc": "8 tackling dummies, 12 seconds. TRUCK ([) them flat for points."},
-	"tutorial": {"name": "Training Camp Tutorial", "desc": "Learn the moves."},
-	"toss": {"name": "Target Toss", "desc": "Three moving hoops at 10, 20 and 32 yards. 10 balls. Press 1-3 to throw."},
-}
+const DRILLS = DataPlaybook.DRILLS   # data/playbook.gd
 var drill_kind := ""
 var drill_best := {}
 var drill_hits := 0
@@ -7710,7 +7479,7 @@ func start_drill(kind: String) -> void:
 	drill_score = 0
 	drill_throws = 0
 	drill_cd = 0.0
-	rb_fig = make_hero(7 if career_pos == "QB" else 22)
+	rb_fig = make_hero(JOSH_NUM)
 	if rb_ring_mat == null:
 		rb_ring_mat = StandardMaterial3D.new()
 		rb_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -7777,7 +7546,7 @@ func start_drill(kind: String) -> void:
 		((df["fig"] as Dictionary)["root"] as Node3D).rotation.y = PI
 	sync_figures(0.0)
 	state = "pre_snap"
-	controls.text = "Toss: keys 1-3   ·   Enter: start" if kind == "toss" else field_controls()
+	set_controls("Toss: keys 1-3   ·   Enter: start" if kind == "toss" else field_controls())
 	update_camera(0.0, true)
 	show_center("PROVING GROUNDS  ·  %s\n\n%s\n\n[Enter] Start" % [String(DRILLS[kind]["name"]).to_upper(), DRILLS[kind]["desc"]])
 	update_hud()
@@ -8092,7 +7861,7 @@ func show_awards(note: String) -> void:
 func features_input(k: int) -> bool:
 	if k == KEY_8 and try_taunt():
 		return true
-	if (k == KEY_MINUS or k == KEY_KP_SUBTRACT) and state in ["pre_snap", "play", "after_play"]:
+	if (k == KEY_MINUS or k == KEY_KP_SUBTRACT) and state in ["pre_snap", "play", "after_play"] and OS.is_debug_build():
 		quick_win()
 		return true
 	if review_input(k):
@@ -8364,7 +8133,7 @@ func start_intro() -> void:
 	center.hide()
 	hud_panel.visible = false
 	moves_label.hide()
-	controls.text = "Enter: next     Esc: skip intro"
+	set_controls("Enter: next     Esc: skip intro")
 	if cs_overlay == null:
 		cs_overlay = ColorRect.new()
 		cs_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -8406,7 +8175,7 @@ func build_locker_room() -> void:
 	add_mesh(cs_root, box(0.3, 4.6, 2.4), wall, Vector3(8.5, 2.3, 4.3))
 	add_mesh(cs_root, box(0.3, 1.4, 2.3), wall, Vector3(8.5, 3.9, 1.85))
 	# Lockers along the back wall
-	var names := ["OKAFOR", "REYES", "BROOKS", "LINDQVIST", "YOU", FRIEND_NAME.split(" ")[1].to_upper(), "CALLOWAY", "TOMAS", "KING"]
+	var names := ["OKAFOR", "REYES", "BROOKS", "LINDQVIST", "JOSH", FRIEND_NAME.split(" ")[1].to_upper(), "CALLOWAY", "TOMAS", "KING"]
 	var nums := [72, 63, 69, 66, hero_num(), 54, 44, 55, 11]
 	for i in names.size():
 		var x := -6.0 + i * 1.5
@@ -8422,10 +8191,10 @@ func build_locker_room() -> void:
 		plate.font_size = 40
 		plate.pixel_size = 0.006
 		plate.outline_size = 6
-		plate.modulate = GOLD_TXT if names[i] == "YOU" else Color.WHITE
+		plate.modulate = GOLD_TXT if names[i] == "JOSH" else Color.WHITE
 		plate.position = Vector3(x, 3.25, -4.4)
 		cs_root.add_child(plate)
-		if names[i] == "YOU":
+		if names[i] == "JOSH":
 			cs_door = pivot
 	# Benches
 	for bz in [-2.6, 1.8]:
@@ -8501,7 +8270,11 @@ func cs_cam(p: Vector3, look: Vector3, snap: bool = false) -> void:
 
 
 func cs_say(speaker: String, text: String, pid: String = "") -> void:
-	dialog_label.text = "%s\n\n%s\n\n[Enter] ▸" % [speaker, text]
+	dialog_label.text = "\n%s\n\n[Enter] ▸" % text
+	speaker_plate.text = speaker
+	speaker_plate.visible = speaker != ""
+	if head_font:
+		speaker_plate.add_theme_font_override("font", head_font)
 	dialog_label.show()
 	dialog_label.reset_size()
 	var vp := get_viewport().get_visible_rect().size
@@ -8570,7 +8343,7 @@ func finish_intro() -> void:
 	set_town_lighting(false)
 	figures_root.visible = true
 	ribbon_flash = 0.0
-	controls.text = field_controls()
+	set_controls(field_controls())
 	anime_banner("YOUR LEGEND BEGINS", Color(1.0, 0.85, 0.2))
 	start_tutorial()
 
@@ -8850,16 +8623,17 @@ func build_bedroom() -> void:
 	add_mesh(cs_bed_root, box(0.5, 0.15, 0.9), mat(Color.WHITE, 0.9), Vector3(-3.7, 0.75, -2.4))
 	add_mesh(cs_bed_root, box(0.6, 0.6, 0.5), mat(Color(0.4, 0.28, 0.18), 0.7), Vector3(-1.4, 0.3, -3.4))
 	add_mesh(cs_bed_root, box(1.6, 0.08, 0.8), mat(Color(0.4, 0.28, 0.18), 0.7), Vector3(3.3, 0.85, -1.5))
-	var posters := [["IRONVALE\nTITANS", Color(0.2, 0.3, 0.7)], ["STATE\nCHAMPS", Color(0.7, 0.55, 0.1)], ["#22", Color(0.15, 0.15, 0.15)]]
+	var posters := [["IRONVALE\nTITANS", Color(0.2, 0.3, 0.7)], ["STATE\nCHAMPS", Color(0.7, 0.55, 0.1)], ["#12", Color(0.15, 0.15, 0.15)]]
 	for i in posters.size():
 		var px := -3.2 + i * 1.3
 		add_mesh(cs_bed_root, box(0.9, 1.2, 0.03), mat(posters[i][1], 0.7), Vector3(px, 2.1, -3.87))
 		var pl := Label3D.new()
 		pl.text = posters[i][0]
 		pl.font = head_font
-		pl.font_size = 56
+		pl.font_size = 30
 		pl.pixel_size = 0.005
-		pl.outline_size = 6
+		pl.outline_size = 0
+		pl.shaded = true
 		pl.position = Vector3(px, 2.1, -3.84)
 		cs_bed_root.add_child(pl)
 	# Phone on the nightstand
@@ -8881,7 +8655,7 @@ func build_bedroom() -> void:
 	fill.light_energy = 0.6
 	fill.light_color = Color(0.6, 0.7, 1.0)
 	cs_bed_root.add_child(fill)
-	add_actor("bedyou", make_hero(22, cs_bed_root), Vector2(1.9, 0.4), PI * 0.5)
+	add_actor("bedyou", make_hero(JOSH_NUM, cs_bed_root), Vector2(1.9, 0.4), PI * 0.5)
 	build_trophy()
 	cs_dog = make_dog(cs_bed_root)
 	cs_dog_pos = Vector2(0.4, 0.9)
@@ -8948,11 +8722,7 @@ func pet_goku() -> void:
 var tut_step := 0
 var tut_start_x := 0.0
 var tut_label: Label
-const TUT_TEXT := [
-	"RUN  ·  Hold W to sprint downfield. Go 10 yards.",
-	"SPIN  ·  Press  ;  (semicolon) to spin. Spin right before a defender grabs you to slip out of the tackle.",
-	"TRUCK STICK  ·  Run straight at the tackling dummy and press  [  just before you hit him.\nTime it right and he goes flying.",
-]
+const TUT_TEXT = DataStory.TUT_TEXT   # data/story.gd
 
 
 func start_tutorial() -> void:
@@ -9023,10 +8793,10 @@ func finish_tutorial() -> void:
 	state = "after_play"
 	vel = Vector2.ZERO
 	var ups := add_xp(50)
-	var t := "TUTORIAL COMPLETE!  +50 XP\n\nRun: W A S D     Spin:  ;     Truck:  [     Skills: 5 6 7   Ult: 9\n"
+	var t := "TUTORIAL COMPLETE!  +50 XP\n\nRun: W A S D     Spin: 1     Truck: 2     Skills: 5 6 7     Ultimate: 9 (the meter fills during games)\n"
 	if career_pos == "QB":
 		t += "Throw: 1-4 (one key per receiver). A perfect throw glows gold.\n"
-	t += "Ultimate: F (the meter fills during games)\n\nCoach Stone: \"Not bad. Now let's see you do it against a real defender.\""
+	t += "\nCoach Stone: \"Not bad. Now let's see you do it against a real defender.\""
 	if ups > 0:
 		t += "\nLEVEL UP!"
 	center_body = t
@@ -9043,7 +8813,7 @@ func tutorial_return() -> void:
 	defenders.clear()
 	rb_fig = {}
 	los_line.visible = true
-	controls.text = field_controls()
+	set_controls(field_controls())
 	start_camp()
 
 
@@ -9067,8 +8837,11 @@ var portrait_text := ""
 var _dog_face: ImageTexture
 
 
+const JOSH_NUM := 12   # matches the number printed on Josh's 3D model
+
+
 func hero_num() -> int:
-	return 7 if career_pos == "QB" else 22
+	return JOSH_NUM
 
 
 func new_career() -> void:
@@ -9245,7 +9018,7 @@ func cs_choose(p: String) -> void:
 	start_career(p)
 	state = "cutscene"
 	hud_panel.visible = false
-	controls.text = "Enter: next     Esc: skip intro"
+	set_controls("Enter: next     Esc: skip intro")
 	if cs_trophy_label:
 		cs_trophy_label.text = ("ALL-STATE QB" if p == "QB" else "ALL-STATE RB") + "\n#%d" % hero_num()
 		cs_trophy_label.modulate = Color(1.0, 0.9, 0.4)
@@ -9319,7 +9092,7 @@ func setup_flashback() -> void:
 	var dark := Color(0.15, 0.15, 0.18)
 	var red := Color(0.7, 0.1, 0.1)
 	if career_pos == "QB":
-		add_actor("gqb", make_hero(7, cs_game_root), Vector2(74, 26), 0.0)
+		add_actor("gqb", make_hero(JOSH_NUM, cs_game_root), Vector2(74, 26), 0.0)
 		add_actor("wr", make_figure(HOME_JERSEY, HOME_HELMET, 88, cs_game_root), Vector2(75, 40), 0.0)
 		add_actor("cb", make_figure(dark, red, 24, cs_game_root), Vector2(79, 41.5), PI)
 		add_actor("r1", make_figure(dark, red, 52, cs_game_root), Vector2(77.5, 24.5), PI)
@@ -9331,7 +9104,7 @@ func setup_flashback() -> void:
 		cs_cam_pos = Vector3(66, 3.4, 27.5)
 		cs_cam_look = Vector3(86, 1.2, 30)
 	else:
-		add_actor("grb", make_hero(22, cs_game_root), Vector2(72, 26), 0.0)
+		add_actor("grb", make_hero(JOSH_NUM, cs_game_root), Vector2(72, 26), 0.0)
 		add_actor("d1", make_figure(dark, red, 52, cs_game_root), Vector2(85, 31), PI)
 		add_actor("d2", make_figure(dark, red, 31, cs_game_root), Vector2(94, 20), PI)
 		add_actor("d3", make_figure(dark, red, 9, cs_game_root), Vector2(103, 30.5), PI)
@@ -9873,20 +9646,7 @@ func end_review() -> void:
 
 # ---------------------------------------------------------------- the reporter (after the first game)
 
-const INTERVIEW := [
-	{"q": "Kira Lane, Hearthfield Herald. Josh! First game back after a year-long ban. How does it feel?",
-		"a": [["\"Like coming home.\"", "morale", "\"That'll play well with the locals.\" (+5% stats next game)"],
-			["\"Like I've got something to prove.\"", "ult", "\"Now THAT'S a headline.\" (Ultimate starts half full next game)"],
-			["\"No comment.\"", "none", "\"...Okay then.\""]]},
-	{"q": "A lot of people still think you cheated. What do you say to them?",
-		"a": [["\"I was set up. And I'm going to find out who did it.\"", "vow", "\"Bold. If you find anything, you call me first.\" (+50 XP)"],
-			["\"Let my play do the talking.\"", "morale_s", "\"The fans like that.\" (+3% stats next game)"],
-			["*Walk away from the mic*", "leave", "\"Josh! Josh, wait—\""]]},
-	{"q": "Last one. Tyler Reed stood up for you that night in the locker room. Have you two talked since?",
-		"a": [["\"He's the only one who believed me. I owe him everything.\"", "none", "\"Loyalty. I like it.\""],
-			["\"Not yet. But soon.\"", "none", "\"I'll hold you to that.\""],
-			["\"Next question.\"", "none", "\"There is no next question. That was the last one.\""]]},
-]
+const INTERVIEW = DataStory.INTERVIEW   # data/story.gd
 
 
 func start_interview() -> void:
@@ -9926,7 +9686,7 @@ func interview_answer(i: int) -> void:
 		gold += 100
 		update_hud()
 		state = "review"
-		press_show(String(interview_lines[-1]), "That's a wrap. The Herald runs the story Sunday.\n[color=#ffd84a]+100 gold appearance fee[/color]", [])
+		press_show(String(interview_lines[-1]), "That's a wrap. The Herald runs the story Sunday.\n[color=#8a5200]+100 gold appearance fee[/color]", [])
 		interview_q = 99
 	else:
 		var q: Dictionary = INTERVIEW[interview_q]
@@ -9974,31 +9734,10 @@ func review_input(k: int) -> bool:
 
 # ================================================================== PLAY CALLING + DEFENSIVE LOOKS
 
-const RB_PLAYS := [
-	{"id": "DIVE", "desc": "inside run between the guards"},
-	{"id": "SWEEP", "desc": "pitch outside, follow your blockers to the edge"},
-	{"id": "COUNTER", "desc": "the line fakes right, you cut back LEFT"},
-	{"id": "DRAW", "desc": "fake a pass, then hit the hole the rushers left"},
-]
-const QB_PLAYS := [
-	{"id": "QUICK", "desc": "slants, curls and flats: ball out fast"},
-	{"id": "DEEP SHOT", "desc": "go routes and posts, extra protection"},
-	{"id": "PLAY ACTION", "desc": "fake the handoff, linebackers bite"},
-	{"id": "SCREEN", "desc": "let them rush, dump it to the RB (3) with blockers"},
-]
-const RB_LOOKS := {
-	"BASE 3-1": {"tell": "Balanced front. No tricks.", "good": [], "bad": []},
-	"STACKED BOX": {"tell": "The safety is creeping down: 5 in the box!", "good": ["SWEEP"], "bad": ["DIVE", "DRAW"]},
-	"BLITZ": {"tell": "The linebacker walked up to the line: he's coming!", "good": ["DRAW", "COUNTER"], "bad": ["DIVE"]},
-	"LIGHT BOX": {"tell": "Linebacker split out wide, safety deep. The middle is soft.", "good": ["DIVE", "DRAW"], "bad": ["SWEEP"]},
-	"SPY": {"tell": "Their linebacker is mirroring you: a spy.", "good": ["SWEEP", "DIVE"], "bad": ["COUNTER", "DRAW"]},
-}
-const QB_LOOKS := {
-	"MAN": {"tell": "Corners pressed up, one-on-one everywhere.", "good": ["DEEP SHOT", "PLAY ACTION"], "bad": ["SCREEN"]},
-	"ZONE": {"tell": "Corners bailing deep: zone coverage. Find the soft spots.", "good": ["PLAY ACTION", "QUICK"], "bad": ["DEEP SHOT", "SCREEN"]},
-	"BLITZ": {"tell": "Linebacker showing blitz! Your RB will be open early.", "good": ["QUICK", "SCREEN"], "bad": ["DEEP SHOT", "PLAY ACTION"]},
-	"PREVENT": {"tell": "The safety is WAY back. They're giving you everything short.", "good": ["QUICK", "SCREEN"], "bad": ["DEEP SHOT"]},
-}
+const RB_PLAYS = DataPlaybook.RB_PLAYS   # data/playbook.gd
+const QB_PLAYS = DataPlaybook.QB_PLAYS   # data/playbook.gd
+const RB_LOOKS = DataPlaybook.RB_LOOKS   # data/playbook.gd
+const QB_LOOKS = DataPlaybook.QB_LOOKS   # data/playbook.gd
 var cur_look := ""
 var play_call := ""
 var last_intro := ""
@@ -10329,7 +10068,7 @@ func start_park() -> void:
 	center.hide()
 	hud_panel.visible = false
 	moves_label.hide()
-	controls.text = "Enter: next     Esc: skip"
+	set_controls("Enter: next     Esc: skip")
 	if cs_overlay == null:
 		start_intro_ui()
 	figures_root.visible = false
@@ -10406,9 +10145,9 @@ func build_park() -> void:
 		var fp := Vector2(rng.randf_range(-25, 25), rng.randf_range(2.5, 6.0) * (1.0 if rng.randf() < 0.5 else -1.0))
 		add_mesh(park_root, sphere(0.12), mat([Color(1, 0.3, 0.4), Color(1, 0.85, 0.2), Color(0.7, 0.4, 1.0), Color.WHITE][f % 4], 0.8), Vector3(fp.x, 0.15, fp.y))
 	var park_sign := Label3D.new()
-	park_sign.text = "HEARTHFIELD PARK"
+	park_sign.text = "HEARTHFIELD\nPARK"
 	park_sign.font = head_font
-	park_sign.font_size = 80
+	park_sign.font_size = 40
 	park_sign.pixel_size = 0.01
 	park_sign.outline_size = 12
 	park_sign.modulate = Color(1.0, 0.9, 0.6)
@@ -10607,29 +10346,7 @@ func civilian(fig: Dictionary) -> Dictionary:
 
 # ================================================================== STORY PORTRAITS (hand-designed characters)
 
-const PORTRAITS := {
-	"reporter": {"fem": true, "skin": Color(0.98, 0.85, 0.75), "hair": Color(0.66, 0.24, 0.1), "style": "long",
-		"eyes": Color(0.2, 0.55, 0.38), "outfit": Color(0.12, 0.42, 0.5), "bg": [Color(0.6, 0.8, 0.92), Color(0.18, 0.3, 0.48)],
-		"acc": ["glasses", "badge", "earrings"]},
-	"rosa": {"fem": true, "skin": Color(0.84, 0.62, 0.46), "hair": Color(0.13, 0.07, 0.05), "style": "curly",
-		"eyes": Color(0.38, 0.22, 0.1), "outfit": Color(0.93, 0.42, 0.56), "bg": [Color(1.0, 0.85, 0.62), Color(0.75, 0.38, 0.32)],
-		"acc": ["apron", "earrings", "bandana"]},
-	"coach": {"fem": true, "skin": Color(0.9, 0.72, 0.57), "hair": Color(0.74, 0.74, 0.77), "style": "bun",
-		"eyes": Color(0.32, 0.42, 0.52), "outfit": Color(0.16, 0.46, 0.26), "bg": [Color(0.75, 0.88, 0.7), Color(0.18, 0.35, 0.22)],
-		"acc": ["visor", "whistle"]},
-	"tyler": {"fem": false, "skin": Color(0.98, 0.84, 0.72), "hair": Color(0.93, 0.78, 0.4), "style": "messy",
-		"eyes": Color(0.25, 0.5, 0.82), "outfit": Color(0.12, 0.22, 0.55), "bg": [Color(0.55, 0.65, 0.9), Color(0.12, 0.16, 0.38)],
-		"acc": ["jersey"]},
-	"brannigan": {"fem": false, "skin": Color(0.96, 0.76, 0.64), "hair": Color(0.62, 0.62, 0.64), "style": "bald",
-		"eyes": Color(0.3, 0.3, 0.36), "outfit": Color(0.62, 0.12, 0.12), "bg": [Color(0.85, 0.65, 0.6), Color(0.3, 0.12, 0.12)],
-		"acc": ["mustache", "cap"]},
-	"official": {"fem": false, "skin": Color(0.76, 0.56, 0.42), "hair": Color(0.1, 0.08, 0.06), "style": "short",
-		"eyes": Color(0.25, 0.17, 0.1), "outfit": Color(0.96, 0.96, 0.96), "bg": [Color(0.7, 0.72, 0.75), Color(0.22, 0.22, 0.26)],
-		"acc": ["stripes", "cap_black"]},
-	"announcer": {"fem": false, "skin": Color(0.62, 0.43, 0.3), "hair": Color(0.1, 0.08, 0.07), "style": "short",
-		"eyes": Color(0.2, 0.12, 0.08), "outfit": Color(0.16, 0.16, 0.22), "bg": [Color(0.95, 0.8, 0.4), Color(0.45, 0.25, 0.08)],
-		"acc": ["headset", "tie"]},
-}
+const PORTRAITS = DataStory.PORTRAITS   # data/story.gd
 
 
 func _blend_px(img: Image, x: int, y: int, c: Color, a: float) -> void:
@@ -11401,11 +11118,65 @@ func play_now(lg: int = -1) -> void:
 	atmosphere_off()
 	set_town_lighting(false)
 	figures_root.visible = true
-	controls.text = field_controls()
+	set_controls(field_controls())
 	set_music("theme", -12.0, 1.0)
 	anime_banner("PLAY NOW!", Color(1.0, 0.85, 0.2))
 	start_game()
 	update_hud()
+
+
+# ================================================================== FIRST-TIME COACH TIPS (playtest onboarding)
+
+var tips_seen := {}   # saved: each tip shows once per career
+var tip_panel: Label
+var tip_t := 0.0
+
+
+## A coach's tip in the corner, shown once per career. Doesn't pause anything; fades after a while.
+func coach_tip(id: String, text: String, secs: float = 16.0) -> void:
+	if tips_seen.has(id):
+		return
+	tips_seen[id] = true
+	if tip_panel == null:
+		tip_panel = Label.new()
+		tip_panel.add_theme_font_size_override("font_size", 16)
+		tip_panel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tip_panel.custom_minimum_size = Vector2(430, 0)
+		tip_panel.size = Vector2(430, 0)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.03, 0.06, 0.12, 0.94)
+		sb.border_color = Color(0.4, 0.85, 0.5)
+		sb.set_border_width_all(2)
+		sb.border_width_left = 6
+		sb.set_corner_radius_all(10)
+		sb.set_content_margin_all(14)
+		tip_panel.add_theme_stylebox_override("normal", sb)
+		ui_layer.add_child(tip_panel)
+	tip_panel.text = "COACH'S TIP\n" + text
+	tip_panel.reset_size()
+	var vp := get_viewport().get_visible_rect().size
+	tip_panel.position = Vector2(vp.x - 446.0, vp.y * 0.5 - tip_panel.size.y * 0.5)
+	tip_panel.modulate.a = 1.0
+	tip_panel.show()
+	tip_t = secs
+
+
+func update_tip(real: float) -> void:
+	if tip_panel == null or not tip_panel.visible:
+		return
+	tip_t -= real
+	if tip_t < 1.0:
+		tip_panel.modulate.a = maxf(tip_t, 0.0)
+	if tip_t <= 0.0:
+		tip_panel.hide()
+
+
+func town_tips() -> void:
+	if in_camp:
+		return
+	coach_tip("town", "Hearthfield is your home base between games.\n• ENERGY (3 per week) pays for one activity each: Training Hall = +1 stat point, Practice Field = +60 XP and +10% stats next game, a shift at the Golden Mug = gold.\n• GOLD buys gear at the Gear Shop and teammate upgrades (talk to a teammate, press 2).\n• When you're ready, walk to the stadium gate up north for the next game.", 24.0)
+	if points > 0 or tree_points > 0:
+		coach_tip("points", "You have points to spend!\n• STAT POINTS (P): raise your core stats. Each point makes you better on every play.\n• SKILL POINTS (T): unlock perks in your skill tree. You get one per level.\n• BLINK CHARGES: how many times you can Blink per drive (more at levels 5 and 10).", 22.0)
 
 
 # ================================================================== PLAY NOW: league select
@@ -11413,12 +11184,7 @@ func play_now(lg: int = -1) -> void:
 var exhibition := false   # Play Now in a league other than your career's: don't save
 var lp_root: Control
 
-const LEAGUE_LOOK := [
-	{"col": Color(0.55, 0.58, 0.62), "tag": "ROOKIE", "blurb": "Where every legend starts. Slow, forgiving defenses."},
-	{"col": Color(0.78, 0.84, 0.95), "tag": "TOUGH", "blurb": "Fast, smart, hard-hitting. Every team has its own style."},
-	{"col": Color(1.0, 0.8, 0.3), "tag": "BRUTAL", "blurb": "The best in the land. Mistakes get punished."},
-	{"col": Color(0.85, 0.45, 1.0), "tag": "MYTHIC", "blurb": "Gods and monsters. Only true legends survive."},
-]
+const LEAGUE_LOOK = DataLeagues.LEAGUE_LOOK   # data/leagues.gd
 
 
 func show_league_pick() -> void:
@@ -11831,11 +11597,7 @@ func set_body_pos(b: Array, p: Vector2) -> void:
 
 const MANA_MAX := 100.0
 const MANA_REGEN := 7.0     # per second during a play
-const ABILITIES := [
-	{"id": "blink", "key": KEY_5, "label": "5", "name": "Blink Step", "cost": 30.0},
-	{"id": "shock", "key": KEY_6, "label": "6", "name": "Shockwave", "cost": 45.0},
-	{"id": "haste", "key": KEY_7, "label": "7", "name": "Haste", "cost": 25.0},
-]
+const ABILITIES = DataSkills.ABILITIES   # data/skills.gd
 var mana := MANA_MAX
 var iron_t := 0.0
 var iron_fx := false
@@ -11990,6 +11752,7 @@ var drive_play := 0
 
 func drive_start_moment() -> Dictionary:
 	quarter_clock = QUARTER_SECS
+	shuffle_book()   # new drive, new order of play cards
 	blink_left = blink_charges()   # Blink refreshes every drive
 	var q := 2 if drive_num <= 1 else 4   # drive 1 = 1st half, drive 2 = 2nd half (counts as the 4th quarter for clutch perks)
 	var names := ["1st Half", "2nd Half"]
@@ -12169,86 +11932,8 @@ func update_score_bug() -> void:
 
 # ================================================================== PLAYBOOK (Blitz-style play cards)
 
-## One play card: a little chalkboard with the formation and routes drawn on it.
-class PlayCard extends Control:
-	var title := ""
-	var num := 1
-	var selected := false
-	var lines: Array = []   # {"pts": Array[Vector2] (x = yards sideways, y = yards upfield), "col", "w", "end": "arrow"/"block"/""}
-	var dots: Array = []    # {"p": Vector2, "col", "sq": bool}
-	var font: Font
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		draw_rect(Rect2(0, 0, w, h), Color(0.04, 0.08, 0.2))
-		var bc := Color(1.0, 0.84, 0.3) if selected else Color(0.35, 0.45, 0.7)
-		draw_rect(Rect2(1, 1, w - 2, h - 2), bc, false, 3.0 if selected else 2.0)
-		var fx := 8.0
-		var fy := 8.0
-		var fw := w - 16.0
-		var fh := h - 34.0
-		draw_rect(Rect2(fx, fy, fw, fh), Color(0.08, 0.14, 0.32))
-		var los_y := fy + fh * 0.74
-		var sx := fw / 36.0
-		var sy := (fh * 0.72) / 28.0
-		var cx := fx + fw * 0.5
-		for yd in [5, 10, 15, 20, 25]:
-			var gy: float = los_y - float(yd) * sy
-			if gy > fy:
-				draw_line(Vector2(fx, gy), Vector2(fx + fw, gy), Color(1, 1, 1, 0.06), 1.0)
-		draw_line(Vector2(fx, los_y), Vector2(fx + fw, los_y), Color(0.95, 0.2, 0.2), 2.0)
-		for l in lines:
-			var pts: Array = l["pts"]
-			var pv := PackedVector2Array()
-			for p in pts:
-				var v: Vector2 = p
-				pv.append(Vector2(clampf(cx + v.x * sx, fx + 3, fx + fw - 3), clampf(los_y - v.y * sy, fy + 3, fy + fh - 3)))
-			if pv.size() < 2:
-				continue
-			var col: Color = l["col"]
-			var lw: float = l["w"]
-			draw_polyline(pv, col, lw, true)
-			var a: Vector2 = pv[pv.size() - 2]
-			var b: Vector2 = pv[pv.size() - 1]
-			var dir := (b - a).normalized()
-			var perp := Vector2(-dir.y, dir.x)
-			match String(l.get("end", "arrow")):
-				"arrow":
-					draw_colored_polygon(PackedVector2Array([b + dir * 6.0, b - dir * 3.0 + perp * 5.0, b - dir * 3.0 - perp * 5.0]), col)
-				"block":
-					draw_line(b + perp * 5.0, b - perp * 5.0, col, lw + 1.0)
-		for dd in dots:
-			var p2: Vector2 = dd["p"]
-			var c2 := Vector2(cx + p2.x * sx, los_y - p2.y * sy)
-			var dc: Color = dd["col"]
-			if dd.get("sq", false):
-				draw_rect(Rect2(c2 - Vector2(5, 5), Vector2(10, 10)), dc)
-				draw_rect(Rect2(c2 - Vector2(5, 5), Vector2(10, 10)), Color.BLACK, false, 1.0)
-			else:
-				draw_circle(c2, 5.5, dc)
-				draw_arc(c2, 5.5, 0, TAU, 16, Color.BLACK, 1.0)
-		var f := font if font else ThemeDB.fallback_font
-		draw_string(f, Vector2(0, h - 9), title, HORIZONTAL_ALIGNMENT_CENTER, w, 17, Color(1, 1, 1))
-		draw_string(f, Vector2(w - 26, 24), str(num), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, bc)
-
-
-const QB_BOOK := [
-	{"name": "QUAKE", "call": "DEEP SHOT", "routes": {"WR1": "go", "WR2": "post", "RB": "wheel", "TE": "seam"}},
-	{"name": "ROLL UP", "call": "QUICK", "routes": {"WR1": "out", "WR2": "curl", "RB": "flat", "TE": "drag"}},
-	{"name": "SWEETNESS", "call": "QUICK", "routes": {"WR1": "slant", "WR2": "slant", "RB": "check", "TE": "curl"}},
-	{"name": "ZOOTIE", "call": "PLAY ACTION", "routes": {"WR1": "comeback", "WR2": "post", "RB": "flat", "TE": "seam"}},
-	{"name": "CORNERS", "call": "DEEP SHOT", "routes": {"WR1": "corner", "WR2": "corner", "RB": "check", "TE": "drag"}},
-	{"name": "BUBBLE", "call": "SCREEN", "routes": {"WR1": "curl", "WR2": "curl", "RB": "screen", "TE": "out"}},
-]
-const RB_BOOK := [
-	{"name": "BLAST", "call": "DIVE", "side": 1.0},
-	{"name": "TOSS RIGHT", "call": "SWEEP", "side": 1.0},
-	{"name": "TOSS LEFT", "call": "SWEEP", "side": -1.0},
-	{"name": "SLY LEFT", "call": "COUNTER", "side": 1.0},
-	{"name": "SLY RIGHT", "call": "COUNTER", "side": -1.0},
-	{"name": "DELAY", "call": "DRAW", "side": 1.0},
-]
+const QB_BOOK = DataPlaybook.QB_BOOK   # data/playbook.gd
+const RB_BOOK = DataPlaybook.RB_BOOK   # data/playbook.gd
 var play_card: Dictionary = {}
 var book_open := false
 var book_panel: PanelContainer
@@ -12257,13 +11942,29 @@ var book_intro: RichTextLabel
 var book_cards: Array = []
 
 
+var book_order: Array = []   # card order for this drive (shuffled each drive, GL-025)
+
+
 func playbook() -> Array:
-	return QB_BOOK if career_pos == "QB" else RB_BOOK
+	var base: Array = QB_BOOK if career_pos == "QB" else RB_BOOK
+	if book_order.size() != base.size():
+		shuffle_book()
+	var out: Array = []
+	for i in book_order:
+		out.append(base[int(i)])
+	return out
+
+
+func shuffle_book() -> void:
+	var base: Array = QB_BOOK if career_pos == "QB" else RB_BOOK
+	book_order = range(base.size())
+	book_order.shuffle()
 
 
 func open_book() -> void:
 	play_card = {}
 	book_open = true
+	coach_tip("book", "Calling plays:\n• Press 1-6 to pick a card, or Enter to let the coach call it.\n• DEFENSE at the top is their look. Some plays beat it (GOOD CALL!), some get read (THEY READ IT!).\n• On QB plays, each line is a receiver's route. The number over his head on the field is his throw key (1-4).\n• COVERAGE stars = how tight the defense is. More stars = harder to throw.", 24.0)
 	center.hide()
 	if book_panel == null:
 		book_panel = PanelContainer.new()
@@ -12824,45 +12525,6 @@ func close_levelup() -> void:
 
 # ================================================================== ANIME GAME UI (scoreboard, player card, commands, ult gauge, cutaway)
 
-## A slanted panel with a left-to-right gradient and an optional border.
-class SlantBox extends Control:
-	var c1 := Color(0.05, 0.1, 0.3, 0.92)
-	var c2 := Color(0.02, 0.04, 0.12, 0.92)
-	var border := Color(0.86, 0.68, 0.3)
-	var border_w := 2.0
-	var skew := 16.0
-	var flip := false
-	var glow := 0.0
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var pts: PackedVector2Array
-		if flip:
-			pts = PackedVector2Array([Vector2(0, 0), Vector2(w - skew, 0), Vector2(w, h), Vector2(skew, h)])
-		else:
-			pts = PackedVector2Array([Vector2(skew, 0), Vector2(w, 0), Vector2(w - skew, h), Vector2(0, h)])
-		var cols := PackedColorArray([c1, c2, c2, c1]) if not flip else PackedColorArray([c2, c1, c1, c2])
-		draw_polygon(pts, cols)
-		if glow > 0.0:
-			var gp := pts.duplicate()
-			gp.append(pts[0])
-			draw_polyline(gp, Color(1.0, 0.85, 0.3, glow * 0.5), border_w + 6.0, true)
-		if border_w > 0.0:
-			var bp := pts.duplicate()
-			bp.append(pts[0])
-			draw_polyline(bp, border, border_w, true)
-
-
-## Gold ring around the round portrait.
-class RingFrame extends Control:
-	var col := Color(0.86, 0.68, 0.3)
-	func _draw() -> void:
-		var r := minf(size.x, size.y) * 0.5
-		draw_arc(size * 0.5, r - 2.0, 0, TAU, 48, Color(0.02, 0.03, 0.08), 6.0, true)
-		draw_arc(size * 0.5, r - 2.0, 0, TAU, 48, col, 3.0, true)
-
-
 const CIRCLE_SHADER := """
 shader_type canvas_item;
 void fragment() {
@@ -12963,6 +12625,9 @@ func build_game_ui() -> void:
 	gui_root.add_child(sb_home)
 	sb_home_name = ui_label("LEGENDS", 18, Color.WHITE, italic_font)
 	sb_home_name.position = Vector2(66, 13)
+	sb_home_name.size = Vector2(180, 26)
+	sb_home_name.clip_text = true
+	sb_home_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	sb_home.add_child(sb_home_name)
 	sb_home_score = ui_label("0", 36, Color.WHITE, italic_font, 8)
 	sb_home_score.position = Vector2(258, 0)
@@ -12991,6 +12656,9 @@ func build_game_ui() -> void:
 	sb_away.add_child(sb_away_score)
 	sb_away_name = ui_label("RAVENS", 18, Color.WHITE, italic_font)
 	sb_away_name.position = Vector2(100, 13)
+	sb_away_name.size = Vector2(205, 26)
+	sb_away_name.clip_text = true
+	sb_away_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	sb_away.add_child(sb_away_name)
 	# ---- player card
 	pc_root = Control.new()
@@ -13002,7 +12670,7 @@ func build_game_ui() -> void:
 	pc_name = ui_label("JOSH", 22, Color.WHITE, italic_font)
 	pc_name.position = Vector2(66, 2)
 	plate.add_child(pc_name)
-	pc_sub = ui_label("RB  #22  Lv. 1", 14, Color(0.75, 0.82, 1.0), null, 4)
+	pc_sub = ui_label("RB  #12  Lv. 1", 14, Color(0.75, 0.82, 1.0), null, 4)
 	pc_sub.position = Vector2(170, 9)
 	plate.add_child(pc_sub)
 	pc_xp = ui_bar(Color(0.3, 0.85, 0.35), 200, 15)
@@ -13183,7 +12851,7 @@ func update_game_ui(_delta: float) -> void:
 	sb_home_score.text = str(home_score)
 	sb_away_score.text = str(away_score)
 	sb_away_name.text = opponent_name().to_upper()
-	sb_home_name.text = "HEARTHFIELD LEGENDS"
+	sb_home_name.text = "HEARTHFIELD"
 	sb_clock.text = "%s   %s" % [period_name(), clock_text()]
 	sb_clock.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4) if quarter_clock <= 60.0 else Color.WHITE)
 	sb_dd.text = down_and_dist()
@@ -13228,7 +12896,7 @@ func update_game_ui(_delta: float) -> void:
 	if career_pos == "QB":
 		rows.append(["Pass", "1·2·3·4", charge_key == 0 and pass_state == "qb_pocket", false])
 	rows.append(["Spin", ";", spin_cd <= 0.0, false])
-	rows.append(["Truck", "[", truck_cd <= 0.0, false])
+	rows.append(["Truck", "2", truck_cd <= 0.0, false])
 	rows.append(["Skills", "5·6·7", mana >= 25.0, false])
 	rows.append(["Ultimate  " + ult_name(), "9", ult >= 100.0, true])
 	rows.append(["Taunt", "8", true, false])
@@ -13447,116 +13115,6 @@ func give_ball(fig: Dictionary) -> void:
 		make_football(fb, 0.42)
 		fig["ball"] = inner
 	(fig["ball"] as Node3D).visible = true
-
-
-## One ability slot: painted icon, cooldown sweep with seconds, key tag underneath.
-class AbilitySlot extends Control:
-	var kind := "blink"
-	var key := "6"
-	var frac := 0.0       # 0 = ready, 1 = just used
-	var secs := 0.0
-	var note := ""        # e.g. "NEXT DRIVE" when it's out for the drive
-	var big := false
-	var glow := 0.0
-	var font: Font
-
-	func _draw() -> void:
-		var f := font if font else ThemeDB.fallback_font
-		var s := size
-		var r := Rect2(Vector2(4, 4), s - Vector2(8, 30))
-		var c := r.get_center()
-		var col1 := Color(0.1, 0.4, 0.9)
-		var col2 := Color(0.02, 0.06, 0.2)
-		var rim := Color(0.35, 0.75, 1.0)
-		match kind:
-			"shock":
-				col1 = Color(1.0, 0.55, 0.1)
-				col2 = Color(0.25, 0.06, 0.0)
-				rim = Color(1.0, 0.75, 0.3)
-			"iron":
-				col1 = Color(0.15, 0.45, 1.0)
-				col2 = Color(0.03, 0.08, 0.3)
-				rim = Color(0.4, 0.7, 1.0)
-			"haste":
-				col1 = Color(0.85, 0.2, 0.15)
-				col2 = Color(0.2, 0.03, 0.03)
-				rim = Color(1.0, 0.4, 0.3)
-			"ult":
-				col1 = Color(0.7, 0.3, 1.0)
-				col2 = Color(0.15, 0.03, 0.3)
-				rim = Color(1.0, 0.8, 0.35)
-		if big:
-			var rad := minf(r.size.x, r.size.y) * 0.5
-			if glow > 0.0:
-				draw_circle(c, rad + 8.0, Color(1.0, 0.75, 0.3, 0.25 * glow))
-			draw_circle(c, rad, Color(0.06, 0.04, 0.12, 0.95))
-			draw_circle(c, rad * 0.8, Color(col1.r, col1.g, col1.b, 0.35))
-			draw_arc(c, rad, 0, TAU, 64, rim, 3.0, true)
-		else:
-			# Dark tile, a soft wash of the ability colour from the top, thin coloured rim
-			draw_rect(r, Color(0.05, 0.06, 0.1, 0.92))
-			var wash := Color(col1.r, col1.g, col1.b, 0.35)
-			draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
-				PackedColorArray([wash, wash, Color(wash.r, wash.g, wash.b, 0.0), Color(wash.r, wash.g, wash.b, 0.0)]))
-			draw_rect(r, Color(rim.r, rim.g, rim.b, 0.85), false, 2.0)
-		_icon(c, minf(r.size.x, r.size.y) * 0.5)
-		# Cooldown: dark sweep + seconds
-		if frac > 0.0:
-			var rad2 := minf(r.size.x, r.size.y) * (0.5 if big else 0.72)
-			var pts := PackedVector2Array([c])
-			var steps := 32
-			for i in steps + 1:
-				var a := -PI * 0.5 + TAU * frac * float(i) / float(steps)
-				pts.append(c + Vector2(cos(a), sin(a)) * rad2)
-			if big:
-				draw_colored_polygon(pts, Color(0, 0, 0, 0.6))
-			else:
-				draw_rect(r, Color(0, 0, 0, 0.45))
-				draw_arc(c, minf(r.size.x, r.size.y) * 0.46, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - frac), 32, rim, 4.0, true)
-			if secs > 0.0:
-				draw_string(f, Vector2(r.position.x, c.y + 7), "%ds" % int(ceil(secs)), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 18, Color.WHITE)
-		if note != "":
-			draw_rect(r, Color(0, 0, 0, 0.6))
-			draw_string(f, Vector2(r.position.x, c.y + 5), note, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 10, Color(0.85, 0.85, 0.95))
-		# Key tag
-		var kt := Rect2(Vector2(s.x * 0.5 - 13, s.y - 24), Vector2(26, 20))
-		draw_rect(kt, Color(0.06, 0.07, 0.1, 0.95))
-		draw_rect(kt, Color(0.6, 0.52, 0.32), false, 1.0)
-		draw_string(f, Vector2(kt.position.x, kt.position.y + 16), key, HORIZONTAL_ALIGNMENT_CENTER, kt.size.x, 15, Color.WHITE)
-
-	func _icon(c: Vector2, rad: float) -> void:
-		var w := Color(1, 1, 1, 0.92)
-		match kind:
-			"blink":
-				for i in 4:
-					var y := c.y - rad * 0.45 + float(i) * rad * 0.3
-					draw_line(Vector2(c.x - rad * 0.75, y), Vector2(c.x + rad * (0.0 - 0.15 * i), y), Color(0.6, 0.9, 1.0, 0.8), 3.0)
-				draw_colored_polygon(PackedVector2Array([c + Vector2(rad * 0.05, -rad * 0.5), c + Vector2(rad * 0.65, 0), c + Vector2(rad * 0.05, rad * 0.5), c + Vector2(rad * 0.25, 0)]), w)
-			"shock":
-				for i in 3:
-					draw_arc(c, rad * (0.25 + 0.22 * i), 0, TAU, 32, Color(1.0, 0.9, 0.6, 0.9 - 0.25 * i), 3.0, true)
-				for i in 8:
-					var a := TAU * float(i) / 8.0
-					draw_line(c + Vector2(cos(a), sin(a)) * rad * 0.55, c + Vector2(cos(a), sin(a)) * rad * 0.85, Color(1, 0.95, 0.7), 3.0)
-			"iron":
-				var sh := PackedVector2Array([c + Vector2(0, -rad * 0.7), c + Vector2(rad * 0.55, -rad * 0.45), c + Vector2(rad * 0.45, rad * 0.25),
-					c + Vector2(0, rad * 0.72), c + Vector2(-rad * 0.45, rad * 0.25), c + Vector2(-rad * 0.55, -rad * 0.45)])
-				draw_colored_polygon(sh, Color(0.35, 0.65, 1.0))
-				var cl := sh.duplicate()
-				cl.append(sh[0])
-				draw_polyline(cl, Color(0.85, 0.95, 1.0), 3.0, true)
-				draw_line(c + Vector2(0, -rad * 0.6), c + Vector2(0, rad * 0.6), Color(0.85, 0.95, 1.0, 0.7), 2.0)
-			"haste":
-				var bolt := PackedVector2Array([c + Vector2(rad * 0.15, -rad * 0.7), c + Vector2(-rad * 0.35, rad * 0.05), c + Vector2(0, rad * 0.05),
-					c + Vector2(-rad * 0.15, rad * 0.7), c + Vector2(rad * 0.4, -rad * 0.1), c + Vector2(rad * 0.05, -rad * 0.1)])
-				draw_colored_polygon(bolt, Color(1.0, 0.9, 0.35))
-			"ult":
-				var star := PackedVector2Array()
-				for i in 8:
-					var a := -PI * 0.5 + TAU * float(i) / 8.0
-					var rr := rad * (0.62 if i % 2 == 0 else 0.22)
-					star.append(c + Vector2(cos(a), sin(a)) * rr)
-				draw_colored_polygon(star, Color(1.0, 0.92, 0.6))
 
 
 func build_ability_bar() -> void:
@@ -13789,104 +13347,9 @@ func end_replay() -> void:
 # ================================================================== BONDS (Rosa, Kira, Coach Stone, Goku) + STORY BEATS
 
 const BOND_XP := [0, 30, 80, 150, 250, 400]   # points needed for Lv 0..5
-const BOND_CHARS := {
-	"rosa": {"name": "Rosa", "title": "Baker  ·  Your biggest fan", "portrait": "rosa",
-		"lines": ["Fresh cinnamon rolls! Take two, you're too skinny for a football player.",
-			"I tell every customer about you now. Half of them think I'm crazy.",
-			"My late husband played ball. He would've liked you.",
-			"You keep your head up out there, mijo. People are watching, and some of them are rooting for you."],
-		"hang": ["You help Rosa knead dough at the bakery. She tells stories about the old Hearthfield.",
-			"You and Rosa deliver bread around town. Everyone gets a free roll and a pep talk.",
-			"Rosa teaches you her abuela's recipe. You burn the first batch. She laughs for five minutes."],
-		"rewards": ["+150 gold (Rosa insists on paying you for your help)",
-			"A gift: a piece of gear she bought from the shop",
-			"ROSA'S LUCKY CHARM: +8% break tackle, permanently",
-			"+3 stat points (her cooking is basically a training program)",
-			"BIGGEST FAN: your ultimate charges 15% faster"]},
-	"kira": {"name": "Kira Lane", "title": "Reporter  ·  Hearthfield Herald", "portrait": "reporter",
-		"lines": ["Off the record? I never bought the story about you.",
-			"My editor wants a comeback piece. I want the truth. Maybe it's the same story.",
-			"Hearthfield's a small town. Somebody here knows something.",
-			"Keep winning. Winners get their stories reopened."],
-		"hang": ["You get coffee with Kira. She asks a lot of questions and answers almost none.",
-			"Kira shows you around the Herald's archive. Dusty boxes, old box scores.",
-			"You help Kira chase a story about the town council. It's mostly about potholes."],
-		"rewards": ["+100 gold (paid interview)",
-			"+2 stat points (her scouting notes on your opponents)",
-			"MEDIA DARLING: +10% XP from every play",
-			"A gift: gear from a sponsor who read her column",
-			"+250 gold and the truth gets closer"]},
-	"coach": {"name": "Coach Marla Stone", "title": "Head Coach", "portrait": "coach",
-		"lines": ["Every great back started slow. The difference is what you do between Sundays.",
-			"Your line is only as good as the gold you put into it. Talk to them.",
-			"Read the blocks. Stay behind your big men, then hit the hole.",
-			"Spin out of the grabbers, truck the small ones."],
-		"hang": ["You and Coach Stone break down film until midnight. She sees things you never noticed.",
-			"Coach takes you to the empty stadium at dawn. You run stairs. She runs them faster.",
-			"You help Coach repaint the locker room. She talks about the year she almost quit."],
-		"rewards": ["+2 stat points",
-			"+1 skill tree point",
-			"+150 gold (bonus for extra film sessions)",
-			"COACH'S TRUST: +1 Blink charge every drive",
-			"A gift: top-shelf gear from the team's equipment room"]},
-	"goku": {"name": "Goku", "title": "Good boy", "portrait": "",
-		"lines": [], "hang": [],
-		"rewards": ["Goku dug up 50 gold in the park!",
-			"Goku found you some gear (please don't ask where)",
-			"BEST FRIEND: +5% speed, permanently",
-			"+2 stat points (fetch is great cardio)",
-			"SUPER GOOD BOY: Haste lasts 3 seconds"]},
-}
-# Bond-level story scenes. Each is a list of [speaker, portrait id, line].
-const BOND_STORIES := {
-	"rosa2": [["ROSA", "rosa", "Can I tell you something strange? Back when your story was in the paper, a boy came into my bakery."],
-		["ROSA", "rosa", "Titans letterman jacket. Nervous. Bought nothing. Just kept looking out the window toward the school."],
-		["JOSH", "you", "...Lots of guys on the team had those jackets."],
-		["ROSA", "rosa", "I know, I know. I'm an old woman who watches too many shows. Eat your roll."]],
-	"rosa4": [["ROSA", "rosa", "I found this cleaning out the back. The Herald from that week."],
-		["ROSA", "rosa", "Look at the photo behind the reporter. The locker room door. Somebody's holding it open."],
-		["JOSH", "you", "It's too blurry. You can't even see a face. Just a Titans bag, like everybody had."],
-		["ROSA", "rosa", "Mm. Still. Somebody was in there who shouldn't have been, mijo. Keep it anyway."]],
-	"kira2": [["KIRA LANE", "reporter", "I pulled the police log from the night of your game. Want to know how the search started?"],
-		["KIRA LANE", "reporter", "An anonymous call. Twenty minutes before kickoff. Said to check locker 22."],
-		["JOSH", "you", "Twenty minutes before? We were all in the locker room then."],
-		["KIRA LANE", "reporter", "Exactly. Whoever called was close enough to know your locker number."]],
-	"kira4": [["KIRA LANE", "reporter", "The official's report was filed and signed in under ten minutes. That never happens."],
-		["KIRA LANE", "reporter", "Somebody wanted this closed fast. Somebody with enough pull to make it happen."],
-		["JOSH", "you", "Why are you doing this for me?"],
-		["KIRA LANE", "reporter", "I'm not doing it for you. I'm doing it because the story doesn't add up. ...Okay. A little for you."]],
-	"coach2": [["COACH STONE", "coach", "You ever wonder why I coach a nothing team in a nothing league?"],
-		["COACH STONE", "coach", "Twelve years ago I was a coordinator at State. One bad season and a whisper campaign, and I was done."],
-		["COACH STONE", "coach", "People decide who you are fast. Proving them wrong takes years. You've got the years."]],
-	"coach4": [["COACH STONE", "coach", "Coach Brannigan called me last night."],
-		["JOSH", "you", "...What did he want?"],
-		["COACH STONE", "coach", "Asked how you were doing. Then he said something odd. He said he still thinks about that night."],
-		["COACH STONE", "coach", "Said it all happened too fast. Like somebody had it planned. Then he hung up."]],
-	"goku2": [["JOSH", "you", "Goku! What did you dig up?"],
-		["", "", "It's an old Titans wristband, crusted with dirt. Whatever was written inside has faded away."],
-		["JOSH", "you", "Huh. Somebody from the old team must've lost this here."],
-		["JOSH", "you", "...Weird place to lose it. Good boy."]],
-	"goku4": [["", "", "Goku stops dead outside the plaza and growls at a black car parked by the gate."],
-		["", "", "The engine starts. The car pulls away before you can see the driver."],
-		["JOSH", "you", "Easy, boy. ...Easy."]],
-}
-# Season story beats, by games played
-const SEASON_STORIES := {
-	2: [["", "", "Your phone buzzes. A text from Tyler Reed."],
-		["TYLER", "tyler", "Saw the highlights man!! You're really doing it. So proud of you bro."],
-		["TYLER", "tyler", "We should hang soon. Like old times. No hard feelings about everything right?"],
-		["JOSH", "you", "...No hard feelings, Ty."]],
-	5: [["", "", "There's a folded note tucked into your gear bag. You didn't put it there."],
-		["", "", "\"I know what really happened that night. Ask yourself who had the combination.\""],
-		["JOSH", "you", "Who even knew my combination? ...Half the team watched me open that locker every day."],
-		["JOSH", "you", "Somebody's messing with my head."]],
-	8: [["", "", "Tyler is waiting by the fountain when you get back to town."],
-		["TYLER", "tyler", "Hey! Surprise. Had a day off from State, figured I'd come see the comeback king."],
-		["TYLER", "tyler", "So... people have been asking questions about the old days. A reporter called my mom."],
-		["TYLER", "tyler", "Crazy, right? After all this time. Anyway, forget about it. Focus on ball, man."],
-		["JOSH", "you", "...Yeah. Thanks for coming, Ty."],
-		["", "", "He hugs you, makes you promise to get wings next time, and heads back to his car."]],
-}
+const BOND_CHARS = DataStory.BOND_CHARS   # data/story.gd
+const BOND_STORIES = DataStory.BOND_STORIES   # data/story.gd
+const SEASON_STORIES = DataStory.SEASON_STORIES   # data/story.gd
 
 var bonds := {"rosa": 0, "kira": 0, "coach": 0, "goku": 0}
 var bond_week := {}         # id -> games_played when you last hung out
@@ -14006,7 +13469,7 @@ func show_bond_dialog(m: Dictionary, extra: String) -> void:
 		t += "\n\nNext bond reward: " + String((bc["rewards"] as Array)[lv])
 	t += "\n\n[1] Keep talking     "
 	if can_hang(id):
-		t += "[3] Hang out (1 energy, ♥ +25)     "
+		t += "[2] Hang out (1 energy, ♥ +25)     "
 	elif lv < 5:
 		t += "(You already hung out this week)     "
 	t += "[E] Leave"
@@ -14115,7 +13578,7 @@ func show_bonds() -> void:
 		t += "\n%s  (%s)   Lv %d   %s" % [bc["name"], bc["title"], lv, bond_bar(id)]
 		if lv < 5:
 			t += "\n     Next: " + String((bc["rewards"] as Array)[lv])
-	t += "\n\nTalk to them in town and press [3] to hang out (1 energy, once a week).\nPet Goku (F) for bond with him.\n\n[E] Close"
+	t += "\n\nTalk to them in town and press [2] to hang out (1 energy, once a week).\nPet Goku (F) for bond with him.\n\n[E] Close"
 	dialog_mate = {}
 	state = "notice"
 	dialog_label.text = t
@@ -14191,56 +13654,14 @@ func improv_target(r: Dictionary, delta: float) -> Vector2:
 
 # ================================================================== PRESS CONFERENCE SCREEN
 
-## Gold rays spinning behind a title.
-class Sunburst extends Control:
-	var rot := 0.0
-	var col := Color(1.0, 0.8, 0.3, 0.14)
-	var rays := 18
-
-	func _process(delta: float) -> void:
-		rot += delta * 0.25
-		queue_redraw()
-
-	func _draw() -> void:
-		var c := size * 0.5
-		var r := size.length()
-		for i in rays:
-			var a0 := rot + TAU * float(i) / float(rays)
-			var a1 := a0 + TAU / float(rays) * 0.45
-			draw_colored_polygon(PackedVector2Array([c, c + Vector2(cos(a0), sin(a0)) * r, c + Vector2(cos(a1), sin(a1)) * r]), col)
-
-
-## Little camera flashes going off in the crowd of reporters.
-class FlashField extends Control:
-	var flashes: Array = []   # [pos, life]
-	var t := 0.0
-
-	func _process(delta: float) -> void:
-		t -= delta
-		if t <= 0.0:
-			t = randf_range(0.15, 0.6)
-			flashes.append([Vector2(randf() * size.x, size.y * randf_range(0.55, 0.95)), 1.0])
-		for f in flashes:
-			f[1] = float(f[1]) - delta * 3.0
-		flashes = flashes.filter(func(f): return float(f[1]) > 0.0)
-		queue_redraw()
-
-	func _draw() -> void:
-		for f in flashes:
-			var k: float = f[1]
-			var p: Vector2 = f[0]
-			draw_circle(p, 26.0 * k, Color(1, 1, 1, 0.12 * k))
-			draw_circle(p, 9.0 * k, Color(1, 1, 1, 0.7 * k))
-			draw_line(p - Vector2(22, 0) * k, p + Vector2(22, 0) * k, Color(1, 1, 1, 0.6 * k), 2.0)
-			draw_line(p - Vector2(0, 22) * k, p + Vector2(0, 22) * k, Color(1, 1, 1, 0.6 * k), 2.0)
-
-
 var press_root: Control
 var press_q: RichTextLabel
 var press_react: RichTextLabel
 var press_cards: Array = []
 var press_ticker: Label
 var press_score: Label
+var press_hint: Label
+var speaker_plate: Label
 
 
 func build_press() -> void:
@@ -14330,13 +13751,13 @@ func build_press() -> void:
 	# Mic stand in front of Josh
 	var mic := ColorRect.new()
 	mic.color = Color(0.15, 0.15, 0.18)
-	mic.size = Vector2(6, 90)
-	mic.position = Vector2(vp.x - 168, 330)
+	mic.size = Vector2(6, 70)
+	mic.position = Vector2(vp.x - 168, 408)
 	press_root.add_child(mic)
 	var mic_head := ColorRect.new()
 	mic_head.color = Color(0.3, 0.3, 0.35)
 	mic_head.size = Vector2(22, 30)
-	mic_head.position = Vector2(vp.x - 176, 306)
+	mic_head.position = Vector2(vp.x - 176, 384)
 	press_root.add_child(mic_head)
 	# The question (and Kira's reaction to your last answer)
 	var qbox := slant(Color(0.97, 0.96, 0.92, 0.97), Color(0.86, 0.85, 0.8, 0.97), Vector2(vp.x - 680, 230), false, 22.0, GOLD, 3.0)
@@ -14372,15 +13793,23 @@ func build_press() -> void:
 		var bl := ui_label(str(i + 1), 24, Color(0.08, 0.05, 0.02), italic_font, 0)
 		bl.position = Vector2(18, 4)
 		badge.add_child(bl)
-		var al := ui_label("", 19, Color.WHITE, null, 4)
-		al.position = Vector2(90, 15)
-		al.size = Vector2(vp.x - 900, 30)
-		al.clip_text = true
+		var al := ui_label("", 16, Color.WHITE, null, 4)
+		al.position = Vector2(90, 4)
+		al.size = Vector2(vp.x - 920, 50)
+		al.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		al.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		card.add_child(al)
-		var tag := ui_label("", 13, GOLD_TXT, italic_font, 3)
-		tag.position = Vector2(vp.x - 800, 20)
+		var tag := ui_label("", 12, GOLD_TXT, italic_font, 3)
+		tag.position = Vector2(vp.x - 820, 8)
+		tag.size = Vector2(130, 44)
 		card.add_child(tag)
 		press_cards.append({"card": card, "text": al, "tag": tag})
+	press_hint = ui_label("Press Enter to continue", 22, Color.WHITE, italic_font, 6)
+	press_hint.size = Vector2(vp.x - 680, 30)
+	press_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	press_hint.position = Vector2(320, 372)
+	press_hint.visible = false
+	press_root.add_child(press_hint)
 	# Headline ticker
 	var tick_bg := ColorRect.new()
 	tick_bg.color = Color(0.75, 0.06, 0.08)
@@ -14408,7 +13837,8 @@ func press_show(reaction: String, question: String, answers: Array) -> void:
 	press_score.text = "FINAL   LEGENDS %d  –  %d %s" % [home_score, away_score, opp]
 	press_react.text = ("[i]%s[/i]" % reaction) if reaction != "" else "[i]Kira Lane steps up to the front row, recorder in hand.[/i]"
 	press_q.text = "[b]%s[/b]" % question
-	var tones := {"morale": "WARM", "morale_s": "HUMBLE", "ult": "FIERY", "vow": "BOLD", "leave": "COLD", "none": "PLAIN"}
+	var tones := {"morale": "WARM\n+5% stats next game", "morale_s": "HUMBLE\n+3% stats next game", "ult": "FIERY\nUlt starts at 50%",
+		"vow": "BOLD\n+50 XP", "leave": "COLD\nEnds the interview", "none": "PLAIN\nNo effect"}
 	for i in press_cards.size():
 		var pc: Dictionary = press_cards[i]
 		var card: SlantBox = pc["card"]
@@ -14424,8 +13854,7 @@ func press_show(reaction: String, question: String, answers: Array) -> void:
 			tw.parallel().tween_property(card, "position:x", 320.0, 0.22).set_delay(0.08 * i).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		else:
 			card.visible = false
-	if answers.is_empty():
-		press_q.text += "\n\n[color=#4a5070]Press Enter to continue[/color]"
+	press_hint.visible = answers.is_empty()
 	var head := ["DISGRACED STAR'S COMEBACK: \"I'm not done.\"", "LEGENDS FAN FAVORITE TALKS PAST, FUTURE",
 		"HERALD EXCLUSIVE: ONE YEAR LATER", "IS HEARTHFIELD'S NEW #%d THE REAL DEAL?" % int(player_info("you")["num"])]
 	press_ticker.text = "    ●    ".join(PackedStringArray(head)) + "    ●    " + "    ●    ".join(PackedStringArray(head))

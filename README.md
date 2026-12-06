@@ -59,6 +59,7 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Action | Key |
 |---|---|
 | Move | **W A S D** or arrow keys |
+| Show / hide controls | **H** |
 | Spin move | **1** while running (or ;) |
 | Truck stick | **2** while running (or [) — time it right before contact |
 | Blink Step / Shockwave / Haste | **5 / 6 / 7** |
@@ -95,3 +96,15 @@ The stadium, field, town, UI and sound effects are all built in code when the ga
 - **Hero and player models**: made with [Meshy](https://www.meshy.ai/)
 - **Fallback human model**: *Animated Human* by [Quaternius](https://quaternius.com), CC0
 - **Engine**: [Godot Engine](https://godotengine.org)
+
+## Project layout
+
+| Folder / file | What's in it |
+|---|---|
+| `main.gd` | The game itself: gameplay, screens, story flow |
+| `data/` | Game data only, safe to tweak: `leagues.gd` (leagues, teams, styles), `skills.gd` (stats, skill trees, abilities, gear), `roster.gd` (teammates, recruits), `playbook.gd` (plays, routes, looks, drills), `story.gd` (bonds, interviews, events) |
+| `ui/` | Small drawing pieces: slanted panels, play cards, ability slots, sunburst, camera flashes |
+| `anim/` | Animation helpers (stiff arm) |
+| `models/`, `music/` | 3D models and music |
+
+Keep the names in `data/` files the same: `main.gd` looks them up by name.
