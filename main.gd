@@ -337,6 +337,8 @@ var moves_label: Label
 
 func _ready() -> void:
 	randomize()
+	get_tree().set_auto_accept_quit(false)   # closing the window saves first (see _notification)
+	setup_audio_buses()
 	load_human()
 	load_hero()
 	load_lineman()
@@ -1115,6 +1117,9 @@ func start_game() -> void:
 	game_stats = {}
 	sim_lines = []
 	last_play = {}
+	if not in_camp:
+		reset_game_sim()
+		sim_first_quarter()
 	# Swing passes: 1 per game (2 with the JUGS perk). Never on the goal line.
 	var pass_count := 0   # swing passes are off for now
 	var order := [0, 1, 2, 3]
@@ -1135,6 +1140,11 @@ func start_game() -> void:
 	begin_game_extras()
 	paint_field(opp_color())
 	endzone_label.text = opponent_name().to_upper()
+	if not in_camp and not sim_lines.is_empty():
+		var rl := sim_lines.duplicate()
+		sim_lines = []
+		show_sim_recap("1ST QUARTER", rl, Callable(self, "setup_moment"))
+		return
 	setup_moment()
 
 
@@ -1504,10 +1514,10 @@ func finish_game() -> void:
 	if home_score == away_score:
 		# Overtime: one sudden-death drive
 		if randf() < 0.55:
-			home_score += 3
+			score_pts("home", 3, 5, 0.0, "LEGENDS walk-off OT field goal")
 			ot = "  (OT field goal!)"
 		else:
-			away_score += 3
+			score_pts("away", 3, 5, 0.0, "%s OT field goal" % opp_abbr())
 			ot = "  (lost in OT)"
 	var won := home_score > away_score
 	games_played += 1
@@ -1538,13 +1548,12 @@ func finish_game() -> void:
 	check_recruits()
 	prep_bonus = 0.0   # practice boost was for this game
 	t += "Objectives hit: %d / %d\n" % [game_objectives, moments.size()]
-	t += "\nBOX SCORE\n" + box_lines()
 	t += "\n" + week_summary(won)
 	t += "\nCareer record: %d win%s     ·     Press K for stats & standings\n" % [game_wins, "" if game_wins == 1 else "s"]
 	last_box = t
 	center_body = t
-	refresh_center()
 	update_hud()
+	show_box_score()
 
 
 func career_over() -> void:
@@ -1559,6 +1568,9 @@ func career_over() -> void:
 # ================================================================== input
 
 func _input(event: InputEvent) -> void:
+	if state == "settings":
+		settings_mouse(event)
+		return
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -1583,6 +1595,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		k = KEY_0 + (k - KEY_KP_0)
 	elif k == KEY_KP_ENTER:
 		k = KEY_ENTER
+	if state == "settings":
+		settings_input(k)
+		return
+	if k == KEY_ESCAPE and state in ["menu", "town", "pre_snap", "after_play"]:
+		open_settings()
+		return
+	if state == "menu" and k == KEY_4:
+		open_settings()
+		return
+	if state == "menu" and k == KEY_5:
+		save_and_quit()
+		return
 	if k == KEY_H and state not in ["menu", "name_entry"]:
 		toggle_controls_help()
 		return
@@ -1946,6 +1970,8 @@ func update_camera(delta: float, snap_now: bool) -> void:
 	if state == "cutscene":
 		cutscene_camera(delta)
 		return
+	if shock_camera():
+		return
 	if state == "replay":
 		# Broadcast angle from the sideline, a little behind the ball carrier
 		want_pos = replay_focus + Vector3(-6.0, 4.2, 9.5)
@@ -2274,6 +2300,21 @@ func sync_figures(delta: float) -> void:
 		var down := float(d["stun"]) > 0.0
 		var blk := float(d["blocked"]) > 0.0 and state != "pre_snap"
 		animate_fig(d["fig"], d["pos"], d["vel"], down, delta, blk, d.get("face", Vector2(-1, 0)))
+		if d.has("air_h"):   # launched by the Shockwave
+			var droot: Node3D = (d["fig"] as Dictionary)["root"]
+			var av := float(d.get("air_v", 0.0)) - 20.0 * delta
+			var ah := float(d["air_h"]) + av * delta
+			if ah <= 0.0:
+				d.erase("air_h")
+				d.erase("air_v")
+				droot.position.y = 0.0
+				droot.rotation.z = 0.0
+				dust(d["pos"], 6, 1.1)
+			else:
+				d["air_v"] = av
+				d["air_h"] = ah
+				droot.position.y = ah
+				droot.rotation.z = clampf(droot.rotation.z - delta * 7.0, -1.3, 0.0)
 	if not qb_fig.is_empty():
 		animate_fig(qb_fig, qb_pos, Vector2.ZERO, false, delta)
 	for r in receivers:
@@ -2596,7 +2637,12 @@ func end_play(reason: String) -> void:
 	if not in_camp and not (reason in ["incomplete", "out", "td", "int"]):
 		quarter_clock = maxf(quarter_clock - CLOCK_RUNOFF, 0.0)
 	if td and not in_camp:
-		home_score += 7
+		var tdd := "Josh %d-yd TD run" % yards
+		if career_pos == "QB" and caught_by != "":
+			tdd = "Josh %d-yd TD pass to %s" % [yards, String(player_info(caught_by)["name"])]
+		elif career_pos == "QB":
+			tdd = "Josh %d-yd TD run" % yards
+		score_pts("home", 7, int(cur.get("q", 2)), quarter_clock, tdd)
 	var ups := add_xp(earned)
 	if ups > 0:
 		t += "\nLEVEL UP!  You're now Level %d  (+%d stat points, +%d skill tree point%s)\n" % [level, ups * POINTS_PER_LEVEL, ups, "" if ups == 1 else "s"]
@@ -5755,6 +5801,24 @@ func add_stat(id: String, key: String, n: int) -> void:
 ## Your snap goes in the box score.
 func record_snap(reason: String, yards: int, td: bool) -> void:
 	var tdn := 1 if td else 0
+	if not in_camp:
+		tb("home", "plays", 1)
+		match reason:
+			"sack":
+				credit_def("away", "sack")
+				tb("home", "pass_yds", yards)
+			"int":
+				credit_def("away", "int")
+				tb("home", "to", 1)
+			"fumble":
+				credit_def("away", "tkl")
+				tb("home", "to", 1)
+			"incomplete", "td", "out":
+				pass
+			_:
+				credit_def("away", "tkl")
+		if reason not in ["sack", "incomplete", "int"]:
+			tb("home", "pass_yds" if (career_pos == "QB" and caught_by != "") else "rush_yds", yards)
 	if career_pos == "RB":
 		add_stat("you", "rush_att", 1)
 		add_stat("you", "rush_yds", yards)
@@ -6855,6 +6919,7 @@ func menu_text() -> String:
 		t += ""
 	t += "[1]  NEW CAREER\nA disgraced star. A one-year ban. One last shot at a legend."
 	t += "\n\n[2]  PLAY NOW\nPick a league and go straight to a game on the field."
+	t += "\n\n[4]  SETTINGS        [5]  EXIT GAME"
 	if not sv.is_empty():
 		t += "\n\n(Starting a new career overwrites your save.)"
 	return t
@@ -7022,7 +7087,7 @@ func features_process(delta: float) -> void:
 	update_tip(real)
 	update_hub()
 	update_star_moves(delta)
-	update_def_show(real)
+	update_shockwave()
 	update_fx(delta)
 	crowd_hype = maxf(crowd_hype - real * 0.25, 0.15 if state in ["play", "pre_snap", "after_play"] else 0.05)
 	if crowd_mat:
@@ -8729,6 +8794,14 @@ func show_awards(note: String) -> void:
 
 ## Returns true when the key was used here.
 func features_input(k: int) -> bool:
+	if state == "sim_recap":
+		if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE or k == KEY_ESCAPE:
+			close_sim_recap()
+		return true
+	if state == "box_score":
+		if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE or k == KEY_ESCAPE:
+			close_box_score()
+		return true
 	if state == "def_show":
 		if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE or k == KEY_ESCAPE:
 			next_ds_play()
@@ -9259,6 +9332,7 @@ func build_sfx() -> void:
 		sfx_streams[kind] = synth(kind)
 	for i in 8:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		sfx_players.append(p)
 
@@ -10281,9 +10355,11 @@ func set_music(track: String, to_db: float, secs: float = 1.5) -> void:
 
 func start_music() -> void:
 	music = AudioStreamPlayer.new()
+	music.bus = "Music"
 	add_child(music)
 	music.stream = load_ogg(THEME_PATH)
 	music_town = AudioStreamPlayer.new()
+	music_town.bus = "Music"
 	add_child(music_town)
 	music_town.stream = load_ogg("res://music/town.ogg")
 	set_music("theme", -5.0, 2.0)
@@ -11212,7 +11288,9 @@ func quick_win() -> void:
 		anime_banner("CAMP SKIPPED", Color(0.5, 1.0, 0.6))
 		return
 	Engine.time_scale = 1.0
-	home_score = maxi(home_score, away_score + randi_range(7, 21))
+	var need := maxi(home_score, away_score + randi_range(7, 21)) - home_score
+	if need > 0:
+		score_pts("home", need, 4, 0.0, "LEGENDS (quick win)")
 	game_yards += randi_range(60, 140)
 	game_tds += 1
 	moment_idx = moments.size()
@@ -11469,8 +11547,10 @@ func upgrade_graphics() -> void:
 	# Soft shadows
 	sun.shadow_blur = 1.5
 	sun.light_angular_distance = 0.6
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 90.0
+	# 2 cascades out to 40 m. 4 cascades at 90 m drew the whole town 4x per frame and crashed
+	# Radeon cards ("Vulkan device lost", issue #5); the camera never looks further than this anyway.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 40.0
 	# Grass grain on the field (a normal map gives it texture under the lights)
 	var nt := NoiseTexture2D.new()
 	nt.width = 1024
@@ -12459,7 +12539,7 @@ var hub_hits: Array = []      # [Rect2 on screen, Callable] for mouse clicks on 
 var hub_focus := "map"        # "map" or "menu" (Tab switches)
 var hub_menu_sel := 0
 const HUB_MENU := [["Interactive Map", "MAP"], ["Locker Room", "LOCKER"], ["Gear", "GEAR"], ["Bonds", "BONDS"], ["Build Player  (P)", "BUILD"],
-	["Skill Tree  (T)", "TREE"], ["Stats & Standings  (K)", "STATS"], ["Save Game", "SAVE"]]
+	["Skill Tree  (T)", "TREE"], ["Stats & Standings  (K)", "STATS"], ["Save Game", "SAVE"], ["Settings  (Esc)", "SETTINGS"], ["Save & Exit", "EXIT"]]
 var hub_sel := "stadium"
 var hub_dirty := true
 var locker_root: Control
@@ -12881,6 +12961,10 @@ func hub_menu(what: String) -> void:
 		"SAVE":
 			save_game()
 			anime_banner("GAME SAVED", Color(0.5, 0.85, 1.0))
+		"SETTINGS":
+			open_settings()
+		"EXIT":
+			open_settings(true)
 	hub_dirty = true
 
 
@@ -14053,6 +14137,9 @@ func try_ability(k: int) -> bool:
 		if aid == "blink" and blink_left <= 0:
 			popup(pos, "Blink used up (" + ("this drive" if rank("blink_charge") >= 1 else "this game: upgrade it in the POWERS skill path") + ")", Color(0.7, 0.6, 1.0))
 			return true
+		if aid == "shock" and not shock_unlocked():
+			popup(pos, "Shockwave is locked: RBs unlock it deep in the POWER skill path" if career_pos == "RB" else "Shockwave is a running back power", Color(1.0, 0.6, 0.35))
+			return true
 		if aid == "haste" and haste_used:
 			popup(pos, "Haste used " + ("this play" if rank("second_wind") > 0 else "this drive"), Color(0.5, 1.0, 0.9))
 			return true
@@ -14101,22 +14188,370 @@ func cast_blink() -> void:
 
 
 ## Slam the ground: everyone within 3.6 yards is blown back and knocked down.
+## SHOCKWAVE (RB only, POWER path). A cinematic: the game freezes, black bars slide in,
+## the camera drops to a low angle while Josh gathers energy, then he slams the ground:
+## white flash, a triple ring of force rips outward in slow motion, cracks split the turf,
+## rocks fly and every defender within 4 yards is launched off his feet.
+func shock_unlocked() -> bool:
+	return career_pos == "RB" and rank("shockwave") > 0
+
+
+const SHOCK_RADIUS := 4.0
+const SHOCK_CHARGE := 0.62    # seconds (real time) of frozen wind-up before the slam
+const SHOCK_TOTAL := 1.9      # whole cinematic, real time
+
+var shock_t := -1.0           # < 0 = no cinematic running
+var shock_ms := 0
+var shock_root: Node3D
+var shock_ui: Control
+var shock_parts: Array = []   # [{n, kind, ...}]
+var shock_center := Vector2.ZERO
+var shock_slammed := false
+var shock_cam_from := Vector3.ZERO
+
+
 func cast_shockwave() -> void:
+	if shock_t >= 0.0:
+		return
+	shock_t = 0.0
+	shock_ms = Time.get_ticks_msec()
+	shock_slammed = false
+	shock_center = pos
+	shock_cam_from = cam.position
+	# Freeze the play while he winds up (same guard the ultimate uses, so nothing else unfreezes it)
+	Engine.time_scale = 0.0
+	ult_freeze = true
+	var safety := func() -> void:
+		if ult_freeze and shock_t >= 0.0:
+			ult_freeze = false
+			Engine.time_scale = 1.0
+	get_tree().create_timer(3.5, true, false, true).timeout.connect(safety)
+	build_shock_fx()
+	play_sfx("whoosh", 0.0, -2.0)
+	play_sfx("roar", 0.0, -14.0)
+
+
+func shock_mat(c: Color, alpha: float, add := true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if add:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = Color(c.r, c.g, c.b, alpha)
+	m.no_depth_test = false
+	return m
+
+
+func build_shock_fx() -> void:
+	if shock_root:
+		shock_root.queue_free()
+	shock_parts = []
+	shock_root = Node3D.new()
+	add_child(shock_root)
+	var c3 := Vector3(shock_center.x, 0.0, shock_center.y)
+	shock_root.position = c3
+	# Charge-up: a glowing core in his chest + a column of light + sparks being pulled in
+	var core := MeshInstance3D.new()
+	var cs := SphereMesh.new()
+	cs.radius = 0.5
+	cs.height = 1.0
+	core.mesh = cs
+	core.material_override = shock_mat(Color(1.0, 0.6, 0.2), 0.9)
+	core.position = Vector3(0, 1.1, 0)
+	core.scale = Vector3.ONE * 0.05
+	shock_root.add_child(core)
+	shock_parts.append({"n": core, "kind": "core"})
+	var col := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.55
+	cyl.bottom_radius = 0.9
+	cyl.height = 9.0
+	cyl.radial_segments = 24
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	col.mesh = cyl
+	col.material_override = shock_mat(Color(1.0, 0.55, 0.15), 0.0)
+	col.position = Vector3(0, 4.5, 0)
+	shock_root.add_child(col)
+	shock_parts.append({"n": col, "kind": "column"})
+	for i in 26:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.05, 0.05, 0.42)
+		sp.mesh = bm
+		sp.material_override = shock_mat(Color(1.0, 0.85, 0.45), 0.95)
+		var a := randf() * TAU
+		var r := randf_range(2.5, 4.5)
+		var start := Vector3(cos(a) * r, randf_range(0.2, 2.6), sin(a) * r)
+		sp.position = start
+		shock_root.add_child(sp)
+		sp.look_at_from_position(start + c3, c3 + Vector3(0, 1.1, 0), Vector3.UP)
+		sp.position = start
+		shock_parts.append({"n": sp, "kind": "spark", "from": start, "delay": randf() * 0.25})
+	# Slam pieces (hidden until the slam): 3 rings, a dome, a ground scorch and radial cracks
+	var ring_cols := [Color(1.0, 0.95, 0.8), Color(1.0, 0.55, 0.15), Color(1.0, 0.3, 0.1)]
+	for i in 3:
+		var rg := MeshInstance3D.new()
+		var tor := TorusMesh.new()
+		tor.inner_radius = 0.82
+		tor.outer_radius = 1.0
+		tor.rings = 48
+		tor.ring_segments = 8
+		rg.mesh = tor
+		rg.material_override = shock_mat(ring_cols[i], 0.95)
+		rg.position = Vector3(0, 0.25 + i * 0.12, 0)
+		rg.visible = false
+		shock_root.add_child(rg)
+		shock_parts.append({"n": rg, "kind": "ring", "delay": i * 0.07, "speed": [1.0, 0.82, 0.66][i]})
+	var dome := MeshInstance3D.new()
+	var ds := SphereMesh.new()
+	ds.radius = 1.0
+	ds.height = 1.0
+	ds.is_hemisphere = true
+	ds.radial_segments = 32
+	ds.rings = 12
+	dome.mesh = ds
+	dome.material_override = shock_mat(Color(1.0, 0.7, 0.35), 0.35)
+	dome.visible = false
+	shock_root.add_child(dome)
+	shock_parts.append({"n": dome, "kind": "dome"})
+	var scorch := MeshInstance3D.new()
+	var disk := CylinderMesh.new()
+	disk.top_radius = 1.0
+	disk.bottom_radius = 1.0
+	disk.height = 0.01
+	disk.radial_segments = 32
+	scorch.mesh = disk
+	var sm := shock_mat(Color(0.12, 0.07, 0.03), 0.0, false)
+	scorch.material_override = sm
+	scorch.position = Vector3(0, 0.03, 0)
+	scorch.scale = Vector3(1.6, 1, 1.6)
+	scorch.visible = false
+	shock_root.add_child(scorch)
+	shock_parts.append({"n": scorch, "kind": "scorch"})
+	for i in 12:
+		var cr := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(1.0, 0.02, 0.09)
+		cr.mesh = cb
+		cr.material_override = shock_mat(Color(1.0, 0.5, 0.1), 0.95)
+		var a2 := TAU * float(i) / 12.0 + randf_range(-0.2, 0.2)
+		cr.rotation.y = -a2
+		cr.position = Vector3(0, 0.04, 0)
+		cr.visible = false
+		shock_root.add_child(cr)
+		shock_parts.append({"n": cr, "kind": "crack", "a": a2, "len": randf_range(2.2, 4.2)})
+	# 2D layer: letterbox bars, vignette, title card
+	if shock_ui:
+		shock_ui.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	shock_ui = Control.new()
+	shock_ui.size = vp
+	shock_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(shock_ui)
+	var vig := ColorRect.new()
+	vig.color = Color(0.25, 0.06, 0.0, 0.0)
+	vig.size = vp
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shock_ui.add_child(vig)
+	var bar_h := vp.y * 0.12
+	var top := ColorRect.new()
+	top.color = Color(0, 0, 0, 0.96)
+	top.size = Vector2(vp.x, bar_h)
+	top.position = Vector2(0, -bar_h)
+	shock_ui.add_child(top)
+	var bot := ColorRect.new()
+	bot.color = Color(0, 0, 0, 0.96)
+	bot.size = Vector2(vp.x, bar_h)
+	bot.position = Vector2(0, vp.y)
+	shock_ui.add_child(bot)
+	var tag := ui_label("POWER SKILL  ›››", 22, GOLD_TXT, italic_font, 6)
+	tag.position = Vector2(vp.x * 0.06, vp.y - bar_h + 14)
+	tag.modulate.a = 0.0
+	shock_ui.add_child(tag)
+	var title := ui_label("SHOCKWAVE", 104, Color(1.0, 0.62, 0.2), italic_font, 20)
+	title.add_theme_color_override("font_outline_color", Color(0.25, 0.04, 0.0))
+	title.reset_size()
+	title.pivot_offset = title.size * 0.5
+	title.position = Vector2(vp.x * 0.5 - title.size.x * 0.5, vp.y * 0.62)
+	title.rotation = -0.06
+	title.scale = Vector2(2.4, 2.4)
+	title.modulate.a = 0.0
+	shock_ui.add_child(title)
+	var tw := create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.set_parallel(true)
+	tw.tween_property(top, "position:y", 0.0, 0.18).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(bot, "position:y", vp.y - bar_h, 0.18).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(vig, "color:a", 0.35, 0.3)
+	tw.tween_property(tag, "modulate:a", 1.0, 0.15).set_delay(0.12)
+	tw.tween_property(title, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(SHOCK_CHARGE - 0.02)
+	tw.tween_property(title, "modulate:a", 1.0, 0.06).set_delay(SHOCK_CHARGE - 0.02)
+	tw.tween_property(vig, "color:a", 0.0, 0.5).set_delay(SHOCK_CHARGE)
+	tw.tween_property(title, "position:x", title.position.x + 60.0, 0.9).set_delay(SHOCK_CHARGE + 0.2)
+	tw.tween_property(title, "modulate:a", 0.0, 0.25).set_delay(SHOCK_TOTAL - 0.55)
+	tw.tween_property(tag, "modulate:a", 0.0, 0.2).set_delay(SHOCK_TOTAL - 0.5)
+	tw.tween_property(top, "position:y", -bar_h, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN).set_delay(SHOCK_TOTAL - 0.35)
+	tw.tween_property(bot, "position:y", vp.y, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN).set_delay(SHOCK_TOTAL - 0.35)
+
+
+## The moment of impact: knock everyone back, start the slow-mo, light up the rings.
+func shock_slam() -> void:
+	shock_slammed = true
 	var hit := 0
 	for d in defenders:
 		var dp: Vector2 = d["pos"]
-		var away := dp - pos
-		if away.length() > 3.6:
+		var away := dp - shock_center
+		if away.length() > SHOCK_RADIUS:
 			continue
+		var strength := 1.0 - away.length() / SHOCK_RADIUS * 0.6
 		d["blocked"] = 0.0
-		d["stun"] = 1.3
-		d["kb"] = (away.normalized() if away.length() > 0.01 else Vector2(1, 0)) * (10.0 - away.length() * 1.5)
+		d["stun"] = 1.8
+		d["kb"] = (away.normalized() if away.length() > 0.01 else Vector2(1, 0)) * 13.0 * strength
+		d["air_v"] = 7.5 * strength   # launched off his feet
+		d["air_h"] = 0.01
 		hit += 1
-	dust(pos, 26, 2.2, 0.1)
-	play_sfx("smack", 0.05, 0.0)
-	crowd_hype = minf(crowd_hype + 0.5, 1.0)
-	popup(pos, "SHOCKWAVE!  x%d" % hit if hit > 0 else "SHOCKWAVE!", Color(1.0, 0.5, 0.3))
-	impact(0.08)
+	ult_freeze = false
+	Engine.time_scale = 0.22   # slow motion while the wave rips outward
+	slowmo_t = 0.75
+	flash_rect.color = Color(1.0, 0.92, 0.75, 0.7)
+	cam_shake = 0.9
+	speed_amt = 1.0
+	crowd_hype = 1.0
+	play_sfx("smack", 0.0, 2.0)
+	play_sfx("roar", 0.05, -6.0)
+	popup(shock_center, "SHOCKWAVE!  x%d" % hit if hit > 0 else "SHOCKWAVE!", Color(1.0, 0.55, 0.25))
+	# Rocks flung out of the crater
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.22, 0.18, 0.2)
+	for i in 22:
+		var a := randf() * TAU
+		var v := Vector3(cos(a) * randf_range(3.0, 7.0), randf_range(4.0, 9.0), sin(a) * randf_range(3.0, 7.0))
+		spawn_fx(bm, fx_mat(Color(0.42, 0.33, 0.22).lerp(Color(0.3, 0.5, 0.25), randf() * 0.5)), Vector3(shock_center.x, 0.3, shock_center.y), v,
+			randf_range(0.9, 1.4), 16.0, 0.0, randf_range(6, 14))
+	dust(shock_center, 34, 2.6, 0.05)
+	for e in shock_parts:
+		var k := String(e["kind"])
+		if k in ["ring", "dome", "scorch", "crack"]:
+			(e["n"] as Node3D).visible = true
+
+
+## Runs every frame from features_process (real time, so it works while the game is frozen).
+func update_shockwave() -> void:
+	if shock_t < 0.0:
+		return
+	var now := Time.get_ticks_msec()
+	shock_t = float(now - shock_ms) / 1000.0
+	var t := shock_t
+	if not shock_slammed and t >= SHOCK_CHARGE:
+		shock_slam()
+	var tc := clampf(t / SHOCK_CHARGE, 0.0, 1.0)
+	var ts := maxf(t - SHOCK_CHARGE, 0.0)   # time since the slam
+	if not rb_fig.is_empty() and is_instance_valid(rb_fig["body"]):
+		var body: Node3D = rb_fig["body"]
+		if t < SHOCK_CHARGE:
+			body.position.y = sin(tc * PI * 0.5) * 0.35   # rises as he gathers power...
+		elif ts < 0.12:
+			body.position.y = lerpf(0.35, -0.12, ts / 0.12)   # ...and slams down
+		else:
+			body.position.y = lerpf(body.position.y, 0.0, 0.2)
+	for e in shock_parts:
+		var n: Node3D = e["n"]
+		if not is_instance_valid(n):
+			continue
+		var mat := (n as MeshInstance3D).material_override as StandardMaterial3D
+		match String(e["kind"]):
+			"core":
+				if t < SHOCK_CHARGE:
+					n.scale = Vector3.ONE * (0.1 + tc * 0.9) * (1.0 + 0.12 * sin(t * 50.0))
+				else:
+					n.scale = Vector3.ONE * (1.0 + ts * 10.0)
+					mat.albedo_color.a = maxf(0.0, 0.9 - ts * 4.0)
+			"column":
+				if t < SHOCK_CHARGE:
+					mat.albedo_color.a = tc * 0.4
+					n.scale = Vector3(1.0 - tc * 0.6, 1.0, 1.0 - tc * 0.6)
+				else:
+					n.scale = Vector3(0.4 + ts * 6.0, 1.0 + ts * 0.5, 0.4 + ts * 6.0)
+					mat.albedo_color.a = maxf(0.0, 0.5 - ts * 2.5)
+			"spark":
+				var k := clampf((t - float(e["delay"])) / maxf(SHOCK_CHARGE - float(e["delay"]), 0.05), 0.0, 1.0)
+				var from: Vector3 = e["from"]
+				n.position = from.lerp(Vector3(0, 1.1, 0), k * k)
+				n.visible = k < 1.0
+			"ring":
+				var rt := ts - float(e["delay"])
+				if rt <= 0.0:
+					n.scale = Vector3.ONE * 0.01
+				else:
+					var r := SHOCK_RADIUS * 1.6 * (1.0 - exp(-rt * 4.0 * float(e["speed"])))
+					n.scale = Vector3(maxf(r, 0.01), maxf(1.0 + 1.2 * (1.0 - rt), 0.2), maxf(r, 0.01))
+					mat.albedo_color.a = clampf(1.0 - rt * 0.9, 0.0, 0.95)
+			"dome":
+				var r2 := SHOCK_RADIUS * 1.3 * (1.0 - exp(-ts * 5.0))
+				n.scale = Vector3(maxf(r2, 0.01), maxf(r2 * 0.55, 0.01), maxf(r2, 0.01))
+				mat.albedo_color.a = clampf(0.4 - ts * 0.45, 0.0, 0.4)
+			"scorch":
+				mat.albedo_color.a = clampf(ts * 3.0, 0.0, 0.35) * clampf((SHOCK_TOTAL + 1.2 - t) / 1.2, 0.0, 1.0)
+			"crack":
+				var grow := clampf(ts / 0.25, 0.0, 1.0)
+				var ln := float(e["len"]) * grow
+				var a2 := float(e["a"])
+				n.scale = Vector3(maxf(ln, 0.01), 1.0, 1.0)
+				n.position = Vector3(cos(a2) * ln * 0.5, 0.04, sin(a2) * ln * 0.5)
+				mat.albedo_color = Color(1.0, 0.5, 0.1).lerp(Color(0.15, 0.08, 0.04), clampf(ts / 1.2, 0.0, 1.0))
+				mat.albedo_color.a = clampf((SHOCK_TOTAL + 1.2 - t) / 1.2, 0.0, 0.95)
+	if t >= SHOCK_TOTAL + 1.2:
+		end_shockwave()
+
+
+func end_shockwave() -> void:
+	shock_t = -1.0
+	if ult_freeze:
+		ult_freeze = false
+		Engine.time_scale = 1.0
+	if shock_root:
+		shock_root.queue_free()
+		shock_root = null
+	if shock_ui:
+		shock_ui.queue_free()
+		shock_ui = null
+	shock_parts = []
+	if not rb_fig.is_empty() and is_instance_valid(rb_fig["body"]):
+		(rb_fig["body"] as Node3D).position.y = 0.0
+
+
+## Cinematic camera: low angle in front of him during the wind-up, then it whips up and back
+## to watch the wave tear across the field. Returns false once it's done (normal camera takes over).
+func shock_camera() -> bool:
+	if shock_t < 0.0 or shock_t > SHOCK_TOTAL:
+		return false
+	var c3 := Vector3(shock_center.x, 0.0, shock_center.y)
+	var t := shock_t
+	var want_pos: Vector3
+	var want_look: Vector3
+	if t < SHOCK_CHARGE:
+		var k := t / SHOCK_CHARGE
+		var a := lerpf(PI - 0.9, PI - 0.55, k)   # behind and beside him (away from the linemen), slow orbit
+		var r := lerpf(5.2, 4.2, k)
+		want_pos = c3 + Vector3(cos(a) * r, lerpf(1.1, 1.5, k), sin(a) * r)
+		want_look = c3 + Vector3(0, 1.25, 0)
+		cam.position = cam.position.lerp(want_pos, 0.35 if t > 0.05 else 1.0)
+	else:
+		var ts := t - SHOCK_CHARGE
+		var k2 := clampf(ts / 0.6, 0.0, 1.0)
+		k2 = 1.0 - pow(1.0 - k2, 3.0)
+		want_pos = c3 + Vector3(-6.0, 1.6, 4.0).lerp(Vector3(-10.0, 9.0, 9.0), k2)
+		want_look = c3 + Vector3(0, lerpf(1.0, 0.0, k2), 0)
+		cam.position = cam.position.lerp(want_pos, 0.25)
+	if cam_shake > 0.0:
+		var amp := cam_shake * 0.45
+		cam.position += Vector3(randf_range(-amp, amp), randf_range(-amp, amp), randf_range(-amp, amp))
+		cam_shake = maxf(cam_shake - 0.016, 0.0)
+	cam_look = cam_look.lerp(want_look, 0.4)
+	cam.look_at(cam_look, Vector3.UP)
+	return true
 
 
 func update_abilities(delta: float) -> void:
@@ -14188,16 +14623,16 @@ func drive_start_moment() -> Dictionary:
 		blink_left = blink_charges()   # with Blink Recharge, Blink refreshes every drive
 	if rank("second_wind") <= 0:
 		haste_used = false             # Haste: once per drive
-	var q := 2 if drive_num <= 1 else 4   # drive 1 = 1st half, drive 2 = 2nd half (counts as the 4th quarter for clutch perks)
-	var names := ["1st Half", "2nd Half"]
-	return {"title": "%s — Drive %d" % [names[clampi(drive_num - 1, 0, 1)], drive_num], "down": 1, "dist": FIRST_DOWN_YDS,
+	var q := 2 if drive_num <= 1 else 4   # you play the start of the 2nd and the 4th quarter; the rest is simulated
+	var names := ["2nd Quarter", "4th Quarter"]
+	return {"title": "%s — Your Drive" % names[clampi(drive_num - 1, 0, 1)], "down": 1, "dist": FIRST_DOWN_YDS,
 		"ball": 25, "goal": "first_down", "q": q,
 		"challenge": NO_QUEST}
 
 
-## "1ST HALF" / "2ND HALF" for the scoreboards.
+## "2ND QTR" / "4TH QTR" for the scoreboards.
 func period_name() -> String:
-	return "1ST HALF" if int(cur.get("q", 1)) <= 2 else "2ND HALF"
+	return q_label(int(cur.get("q", 1))) + " QTR"
 
 
 ## After each snap: move the chains, or end the drive (TD, pick, turnover on downs).
@@ -14211,6 +14646,13 @@ func drive_advance() -> void:
 	var result := ""
 	var new_ball := clampi(ball + yards, 1, 99)
 	sim_lines = []
+	if not in_camp:
+		if down == 3:
+			tb("home", "third_att", 1)
+			if lp.get("td", false) or yards >= dist:
+				tb("home", "third_cv", 1)
+		if not lp.get("td", false) and goal == "first_down" and yards >= dist:
+			tb("home", "fd", 1)
 	if lp.get("td", false):
 		result = "td"
 	elif lp.get("reason", "") in ["int", "fumble"]:
@@ -14246,7 +14688,9 @@ func drive_advance() -> void:
 		setup_moment()
 		return
 	# ---- drive over
+	sim_lines = ["— YOUR DRIVE —"]
 	var opp := opponent_name().split(" ")[1]
+	var opp_start := 25   # where their first simulated drive starts
 	match result:
 		"td":
 			sim_lines.append("TOUCHDOWN DRIVE! Extra point is good.")
@@ -14261,28 +14705,46 @@ func drive_advance() -> void:
 				# In range: the kicker bails you out (or doesn't)
 				var make := clampf(0.95 - (100 - new_ball) * 0.008, 0.45, 0.92)
 				if randf() < make:
-					home_score += 3
+					score_pts("home", 3, int(cur.get("q", 2)), quarter_clock, "LEGENDS %d-yd field goal" % (100 - new_ball + 17))
 					sim_lines.append("Drive stalled at their %d. FIELD GOAL is good (+3)." % (100 - new_ball))
 				else:
+					opp_start = clampi(100 - new_ball, 20, 80)
 					sim_lines.append("Drive stalled. The field goal is NO GOOD.")
 			else:
+				opp_start = clampi(100 - new_ball, 5, 95)
 				sim_lines.append("Turnover on downs." if result == "downs" else "Drive over.")
-	# Their possession
-	sim_lines.append(sim_opp_drive(opp))
+	if result in ["int", "fumble"]:
+		opp_start = clampi(100 - new_ball, 5, 95)
+	tb("home", "top", int(QUARTER_SECS - quarter_clock))
+	# The rest of this quarter, simulated play by play (they get the ball first)
+	var q := int(cur.get("q", 2))
+	sim_clock = quarter_clock
+	var rest := sim_rest_of_quarter(q, "away", opp_start)
+	if not rest.is_empty():
+		sim_lines.append("— REST OF THE %s QUARTER —" % q_label(q))
+		sim_lines.append_array(rest)
 	drive_num += 1
 	if drive_num > DRIVES_PER_GAME:
-		play_def_show(Callable(self, "finish_game"))
+		var fl := sim_lines.duplicate()
+		sim_lines = []
+		show_sim_recap("FINAL WHISTLE", fl, Callable(self, "finish_game"))
 		return
-	if drive_num == 2:
-		sim_lines.append("\n— HALFTIME —  LEGENDS %d, %s %d" % [home_score, opp.to_upper(), away_score])
+	sim_lines.append("— HALFTIME —  LEGENDS %d, %s %d" % [home_score, opp.to_upper(), away_score])
+	sim_clock = QUARTER_SECS
+	var q3 := sim_rest_of_quarter(3, other_side(first_recv), 25)
+	sim_lines.append("— 3RD QUARTER —")
+	sim_lines.append_array(q3)
+	sim_lines.append("End of Q3:  LEGENDS %d — %d %s.  Your offense takes the field." % [home_score, away_score, opp.to_upper()])
 	drive_play = 0
 	moments.append(drive_start_moment())
 	moment_idx = moments.size() - 1
-	play_def_show(Callable(self, "start_next_drive"))
+	var hl := sim_lines.duplicate()
+	sim_lines = []
+	show_sim_recap("HALFTIME REPORT", hl, Callable(self, "start_next_drive"))
 
 
 func start_next_drive() -> void:
-	anime_banner("DRIVE %d" % drive_num, Color(1.0, 0.85, 0.2))
+	anime_banner("4TH QUARTER" if drive_num >= 2 else "YOUR DRIVE", Color(1.0, 0.85, 0.2))
 	setup_moment()
 
 
@@ -15613,6 +16075,15 @@ func update_ability_bar(vp: Vector2, t: float) -> void:
 					a.frac = haste_t / haste_dur()
 				elif haste_used:
 					a.note = "NEXT PLAY"
+			"shock":
+				a.visible = career_pos == "RB"
+				if not shock_unlocked():
+					a.note = "LOCKED"
+				else:
+					var cds: float = ab_cd.get("shock", 0.0)
+					if cds > 0.0:
+						a.frac = cds / float(ABILITY_CD["shock"])
+						a.secs = cds
 			_:
 				var cdv: float = ab_cd.get(a.kind, 0.0)
 				if cdv > 0.0:
@@ -16678,3 +17149,1136 @@ func show_levelup_fancy() -> void:
 	var tb := create_tween()
 	tb.tween_property(bar, "value", float(xp), 0.8).set_delay(0.6 + 0.35 * steps)
 	confetti(Vector3(pos.x, 2.0, pos.y), 80)
+
+
+# ================================================================== FULL GAME SIMULATION + BOX SCORE
+# A game is 4 quarters of 6:00. You play one drive at the start of the 2nd quarter and one at the
+# start of the 4th; everything else (both teams, play by play, with stats) is simulated around you.
+
+const AWAY_FIRST := ["D.", "M.", "T.", "J.", "K.", "R.", "B.", "C.", "L.", "A.", "S.", "V."]
+const AWAY_LAST := ["Harlow", "Okafor", "Brandt", "Castillo", "Wren", "Mbeki", "Holloway", "Sato", "Kessler", "Price",
+	"Vance", "Ruiz", "Fontaine", "Achebe", "Lund", "Marsh", "Calder", "Ibarra", "Doyle", "Strand", "Kaine", "Novak"]
+const SIM_GAIN := 1.8   # simulated gains scaled up for the arcade 30-yard first downs
+const AWAY_SLOTS := ["QB", "RB", "WR1", "WR2", "TE", "DL1", "DL2", "LB1", "LB2", "CB1", "S1"]
+
+var qscore := {"home": [0, 0, 0, 0, 0], "away": [0, 0, 0, 0, 0]}   # Q1..Q4, OT
+var tstats := {"home": {}, "away": {}}
+var away_roster := {}       # slot -> name
+var away_stats := {}        # name -> {stat: n, "slot": slot}
+var score_log: Array = []   # {q, clk, side, text, h, a}
+var sim_q := 1
+var sim_clock := QUARTER_SECS
+var first_recv := "home"    # who got the opening kickoff
+var box_root: Control
+
+
+func reset_game_sim() -> void:
+	qscore = {"home": [0, 0, 0, 0, 0], "away": [0, 0, 0, 0, 0]}
+	tstats = {"home": {}, "away": {}}
+	away_stats = {}
+	score_log = []
+	sim_q = 1
+	sim_clock = QUARTER_SECS
+	first_recv = "home" if randf() < 0.5 else "away"
+	# Their roster: seeded by team + season so the same team keeps the same names
+	away_roster = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(opponent_name() + str(season) + "roster")
+	var used := {}
+	for sl in AWAY_SLOTS:
+		var nm := ""
+		for tries in 20:
+			nm = AWAY_FIRST[rng.randi_range(0, AWAY_FIRST.size() - 1)] + " " + AWAY_LAST[rng.randi_range(0, AWAY_LAST.size() - 1)]
+			if not used.has(nm):
+				break
+		used[nm] = true
+		away_roster[sl] = nm
+	if not league_teams.is_empty():
+		var tm: Dictionary = league_teams[opp_team_idx]
+		var star := String(tm.get("star", ""))
+		if star != "":
+			var role := String(tm.get("star_role", "LB"))
+			var slot: String = {"DL": "DL1", "LB": "LB1", "CB": "CB1", "S": "S1"}.get(role, "LB1")
+			away_roster[slot] = star
+
+
+func other_side(side: String) -> String:
+	return "away" if side == "home" else "home"
+
+
+func tb(side: String, key: String, n: int) -> void:
+	var d: Dictionary = tstats[side]
+	d[key] = int(d.get(key, 0)) + n
+
+
+func tbv(side: String, key: String) -> int:
+	return int((tstats[side] as Dictionary).get(key, 0))
+
+
+func ast(slot: String, key: String, n: int) -> void:
+	var nm := String(away_roster.get(slot, ""))
+	if nm == "":
+		return
+	if not away_stats.has(nm):
+		away_stats[nm] = {"slot": slot}
+	var d: Dictionary = away_stats[nm]
+	d[key] = int(d.get(key, 0)) + n
+
+
+func opp_abbr() -> String:
+	return opponent_name().split(" ")[1].to_upper()
+
+
+func side_name(side: String) -> String:
+	return "LEGENDS" if side == "home" else opp_abbr()
+
+
+## Points on the board: score, line score and the scoring summary all in one place.
+func score_pts(side: String, pts: int, q: int, clk: float, text: String) -> void:
+	if side == "home":
+		home_score += pts
+	else:
+		away_score += pts
+	var arr: Array = qscore[side]
+	arr[clampi(q - 1, 0, 4)] = int(arr[clampi(q - 1, 0, 4)]) + pts
+	score_log.append({"q": q, "clk": int(clk), "side": side, "text": text, "h": home_score, "a": away_score})
+
+
+func clk_str(secs: float) -> String:
+	var t := maxi(int(ceil(secs)), 0)
+	return "%d:%02d" % [t / 60, t % 60]
+
+
+func q_label(q: int) -> String:
+	return ["1ST", "2ND", "3RD", "4TH", "OT"][clampi(q - 1, 0, 4)]
+
+
+## Team strength on a 1-10ish scale, used only by the simulation.
+func sim_off_power(side: String) -> float:
+	if side == "away":
+		return opp_sim_power()
+	var tot := 0.0
+	var slots := ["QB", "RB", "WR1", "WR2", "TE", "LT", "LG", "C", "RG", "RT"]
+	for sl in slots:
+		var pid := String(lineup.get(sl, ""))
+		tot += clampf(float(level if pid == "you" else mate_level(pid)), 1.0, 12.0)
+	var p := tot / float(slots.size())
+	if has_perk("leader"):
+		p += 0.8
+	return p + prep_bonus * 10.0
+
+
+func sim_def_power(side: String) -> float:
+	return opp_sim_power() if side == "away" else team_defense()
+
+
+func opp_sim_power() -> float:
+	return clampf(1.0 + opp_rating() * 0.1, 1.0, 11.0)
+
+
+func home_def_slot(kind: String) -> String:
+	var pool: Array
+	match kind:
+		"sack":
+			pool = ["LE", "RE", "DT", "NT", "LE", "RE", "WLB", "MLB"]
+		"int":
+			pool = ["CB1", "CB2", "FS", "SS", "CB1", "CB2", "MLB"]
+		_:
+			pool = ["MLB", "MLB", "WLB", "SLB", "WLB", "SLB", "FS", "SS", "CB1", "CB2", "DT", "NT", "LE", "RE"]
+	return String(lineup.get(String(pool.pick_random()), ""))
+
+
+func away_def_slot(kind: String) -> String:
+	var pool: Array
+	match kind:
+		"sack":
+			pool = ["DL1", "DL2", "DL1", "DL2", "LB1", "LB2"]
+		"int":
+			pool = ["CB1", "S1", "CB1", "S1", "LB1"]
+		_:
+			pool = ["LB1", "LB1", "LB2", "LB2", "S1", "CB1", "DL1", "DL2"]
+	# Their star shows up more
+	if not league_teams.is_empty():
+		var star := String((league_teams[opp_team_idx] as Dictionary).get("star", ""))
+		for sl in pool.duplicate():
+			if String(away_roster.get(sl, "")) == star:
+				pool.append(sl)
+				pool.append(sl)
+	return String(pool.pick_random())
+
+
+## Credit a tackle / sack / pick to whichever defense was on the field.
+func credit_def(def_side: String, kind: String) -> String:
+	var who := ""
+	if def_side == "home":
+		var id := home_def_slot(kind)
+		who = "Josh" if id == "you" else String(player_info(id)["name"])
+		add_stat(id, "tkl", 1 if kind != "int" else 0)
+		if kind == "sack":
+			add_stat(id, "sack", 1)
+		elif kind == "int":
+			add_stat(id, "int", 1)
+	else:
+		var sl := away_def_slot(kind)
+		who = String(away_roster.get(sl, ""))
+		ast(sl, "tkl", 1 if kind != "int" else 0)
+		if kind == "sack":
+			ast(sl, "sack", 1)
+		elif kind == "int":
+			ast(sl, "int", 1)
+	if kind == "sack":
+		tb(def_side, "sacks", 1)
+	return who
+
+
+## One offensive play's stats. who: "rb"/"fb" for runs, target slot for passes.
+func credit_off(side: String, kind: String, who: String, yards: int, td: bool, extra := "") -> void:
+	var tdn := 1 if td else 0
+	if side == "home":
+		var qb := String(lineup["QB"])
+		match kind:
+			"run":
+				var rb := String(lineup[who])
+				add_stat(rb, "rush_att", 1)
+				add_stat(rb, "rush_yds", yards)
+				add_stat(rb, "rush_td", tdn)
+			"pass":
+				add_stat(qb, "pass_att", 1)
+				if extra == "cmp":
+					var tg := String(lineup[who])
+					add_stat(qb, "pass_cmp", 1)
+					add_stat(qb, "pass_yds", yards)
+					add_stat(qb, "pass_td", tdn)
+					add_stat(tg, "rec", 1)
+					add_stat(tg, "rec_yds", yards)
+					add_stat(tg, "rec_td", tdn)
+				elif extra == "int":
+					add_stat(qb, "pass_int", 1)
+	else:
+		match kind:
+			"run":
+				ast("RB", "rush_att", 1)
+				ast("RB", "rush_yds", yards)
+				ast("RB", "rush_td", tdn)
+			"pass":
+				ast("QB", "pass_att", 1)
+				if extra == "cmp":
+					ast("QB", "pass_cmp", 1)
+					ast("QB", "pass_yds", yards)
+					ast("QB", "pass_td", tdn)
+					ast(who, "rec", 1)
+					ast(who, "rec_yds", yards)
+					ast(who, "rec_td", tdn)
+				elif extra == "int":
+					ast("QB", "pass_int", 1)
+
+
+func sim_player_name(side: String, slot: String) -> String:
+	if side == "home":
+		var id := String(lineup.get(slot, ""))
+		return "Josh" if id == "you" else String(player_info(id)["name"])
+	return String(away_roster.get(slot, "?"))
+
+
+## Simulate one possession, play by play, until a score, a turnover, a punt or the quarter ends.
+## Returns {"result", "plays", "yds", "secs", "next_ball", "desc"}.
+func sim_possession(side: String, start_ball: int) -> Dictionary:
+	var dside := other_side(side)
+	var edge := sim_off_power(side) - sim_def_power(dside)
+	var ball := start_ball
+	var down := 1
+	var togo := FIRST_DOWN_YDS
+	var plays := 0
+	var yds := 0
+	var secs := 0.0
+	var result := ""
+	var desc := ""
+	var next_ball := 25
+	var me := home_score if side == "home" else away_score
+	var them := away_score if side == "home" else home_score
+	while result == "":
+		if sim_clock <= 0.0:
+			result = "end"
+			break
+		# 4th down: kick it, punt it, or go for it when desperate
+		if down == 4:
+			var late := sim_q == 4 and sim_clock < 150.0 and me < them
+			var kick_ok := ball >= 62 and not (late and them - me > 3)
+			if kick_ok:
+				var dist := 100 - ball + 17
+				var make := clampf(0.98 - float(dist - 20) * 0.013, 0.35, 0.97)
+				secs += 5.0
+				sim_clock -= 5.0
+				if randf() < make:
+					result = "fg"
+					desc = "%d-yd field goal" % dist
+					score_pts(side, 3, sim_q, sim_clock, "%s %d-yd field goal" % [side_name(side), dist])
+				else:
+					result = "miss"
+					desc = "%d-yd field goal NO GOOD" % dist
+					next_ball = clampi(100 - ball, 20, 80)
+				break
+			elif not late and not (togo <= 1 and ball >= 45):
+				result = "punt"
+				var net := randi_range(34, 48)
+				next_ball = clampi(100 - (ball + net), 5, 40)
+				if ball + net >= 100:
+					next_ball = 20
+				secs += 6.0
+				sim_clock -= 6.0
+				break
+		plays += 1
+		tb(side, "plays", 1)
+		var is_pass := randf() < (0.62 if sim_q == 4 and me < them else 0.5)
+		var gain := 0
+		var t := randf_range(26.0, 40.0)
+		var line_kind := "run"
+		if is_pass:
+			var r := randf()
+			var p_sack := clampf(0.06 - edge * 0.006, 0.02, 0.14)
+			var p_int := clampf(0.028 - edge * 0.003, 0.008, 0.07)
+			var p_cmp := clampf(0.6 + edge * 0.03, 0.35, 0.85)
+			if r < p_sack:
+				gain = -randi_range(3, 9)
+				credit_def(dside, "sack")
+				line_kind = "sack"
+			elif r < p_sack + p_int:
+				credit_off(side, "pass", "", 0, false, "int")
+				var picker := credit_def(dside, "int")
+				tb(side, "to", 1)
+				result = "int"
+				desc = "picked off by %s" % picker
+				next_ball = clampi(100 - ball - randi_range(0, 15), 5, 95)
+				secs += 8.0
+				sim_clock -= 8.0
+				break
+			elif r < p_sack + p_int + (1.0 - p_sack - p_int) * p_cmp:
+				gain = randi_range(4, 15) + int(round(edge * 0.6))
+				if randf() < 0.12:
+					gain += randi_range(12, 38)
+				gain = maxi(int(round(gain * SIM_GAIN)), 1)
+				line_kind = "cmp"
+			else:
+				line_kind = "inc"
+				t = randf_range(6.0, 9.0)
+		else:
+			gain = randi_range(-2, 7) + int(round(edge * 0.5))
+			if randf() < 0.08:
+				gain += randi_range(10, 40)
+			if side == "home" and String(lineup["RB"]) == "you":
+				gain += int(stat_val("speed") / 40.0)
+			if gain > 0:
+				gain = int(round(gain * SIM_GAIN))
+			if randf() < 0.012:
+				var fby := "FB" if randf() < 0.12 else "RB"
+				credit_off(side, "run", fby, gain, false)
+				credit_def(dside, "tkl")
+				tb(side, "to", 1)
+				tb(side, "rush_yds", gain)
+				result = "fumble"
+				desc = "Fumble, recovered by the defense"
+				next_ball = clampi(100 - (ball + gain), 5, 95)
+				secs += t
+				sim_clock -= t
+				break
+		var td := ball + gain >= 100
+		if td:
+			gain = 100 - ball
+		# Book the play
+		match line_kind:
+			"run":
+				var who := "FB" if randf() < 0.12 else "RB"
+				credit_off(side, "run", who, gain, td)
+				tb(side, "rush_yds", gain)
+				if not td:
+					credit_def(dside, "tkl")
+				if td:
+					desc = "%s %d-yd TD run" % [sim_player_name(side, who), gain]
+			"cmp":
+				var roll := randf()
+				var tgt := "WR1"
+				for pr in [["WR1", 0.34], ["WR2", 0.27], ["TE", 0.2], ["RB", 0.13], ["FB", 0.06]]:
+					roll -= float(pr[1])
+					if roll <= 0.0:
+						tgt = pr[0]
+						break
+				if side == "away" and tgt == "FB":
+					tgt = "TE"
+				credit_off(side, "pass", tgt, gain, td, "cmp")
+				tb(side, "pass_yds", gain)
+				if not td:
+					credit_def(dside, "tkl")
+				if td:
+					desc = "%s %d-yd TD pass to %s" % [sim_player_name(side, "QB"), gain, sim_player_name(side, tgt)]
+			"inc":
+				credit_off(side, "pass", "", 0, false, "inc")
+			"sack":
+				tb(side, "pass_yds", gain)
+		secs += t
+		sim_clock -= t
+		yds += gain
+		if td:
+			result = "td"
+			score_pts(side, 7, sim_q, maxf(sim_clock, 0.0), desc)
+			break
+		ball = clampi(ball + gain, 1, 99)
+		if down == 3:
+			tb(side, "third_att", 1)
+		if gain >= togo:
+			if down == 3:
+				tb(side, "third_cv", 1)
+			tb(side, "fd", 1)
+			down = 1
+			togo = mini(FIRST_DOWN_YDS, 100 - ball)
+		else:
+			togo -= gain
+			down += 1
+			if down > 4:
+				result = "downs"
+				next_ball = clampi(100 - ball, 5, 95)
+				break
+	sim_clock = maxf(sim_clock, 0.0)
+	tb(side, "top", int(secs))
+	return {"result": result, "plays": plays, "yds": yds, "secs": secs, "next_ball": next_ball, "desc": desc}
+
+
+func home_def_slot_name(kind: String) -> String:
+	var pool: Array = ["CB1", "CB2", "FS", "SS"] if kind == "int" else ["MLB", "WLB", "SLB"]
+	return String(pool.pick_random())
+
+
+## One summary line for a simulated possession.
+func poss_line(side: String, r: Dictionary) -> String:
+	var res := String(r["result"])
+	var what := ""
+	match res:
+		"td":
+			what = "TOUCHDOWN — %s" % r["desc"]
+		"fg":
+			what = "FIELD GOAL (%s)" % r["desc"]
+		"miss":
+			what = "Missed FG (%s)" % r["desc"]
+		"punt":
+			what = "Punt"
+		"int":
+			what = "INTERCEPTED — %s" % r["desc"]
+		"fumble":
+			what = "FUMBLE — lost it"
+		"downs":
+			what = "Turnover on downs"
+		_:
+			what = "End of quarter"
+	var d := "%d play%s, %d yd%s" % [int(r["plays"]), "" if int(r["plays"]) == 1 else "s", int(r["yds"]), "" if absi(int(r["yds"])) == 1 else "s"]
+	return "%s %s   %s:  %s  ·  %s" % [q_label(sim_q), clk_str(sim_clock), side_name(side), d, what]
+
+
+## Simulate from the current clock until the quarter ends. Returns the summary lines.
+func sim_rest_of_quarter(q: int, side: String, start_ball: int) -> Array:
+	var lines: Array = []
+	sim_q = q
+	var ball := start_ball
+	var poss := side
+	var guard := 0
+	while sim_clock > 0.0 and guard < 12:
+		guard += 1
+		var r := sim_possession(poss, ball)
+		lines.append(poss_line(poss, r))
+		ball = int(r["next_ball"])
+		poss = other_side(poss)
+	return lines
+
+
+## Q1 before your first drive.
+func sim_first_quarter() -> void:
+	sim_clock = QUARTER_SECS
+	var lines := sim_rest_of_quarter(1, first_recv, 25)
+	sim_lines = ["— 1ST QUARTER —"]
+	sim_lines.append_array(lines)
+	sim_lines.append("End of Q1:  LEGENDS %d — %d %s.  Your offense takes the field." % [home_score, away_score, opp_abbr()])
+
+
+# ---------------------------------------------------------------- post-game BOX SCORE screen
+
+func bs_label(page: Control, txt: String, sz: int, col: Color, at: Vector2, w := 0.0, align := HORIZONTAL_ALIGNMENT_LEFT, font: Font = null, outline := 3) -> Label:
+	var l := ui_label(txt, sz, col, font, outline)
+	l.position = at
+	if w > 0.0:
+		l.size = Vector2(w, float(sz) + 8.0)
+		l.horizontal_alignment = align
+		l.clip_text = true
+	page.add_child(l)
+	return l
+
+
+func bs_panel(page: Control, at: Vector2, sz: Vector2, title: String) -> Panel:
+	var p := Panel.new()
+	p.add_theme_stylebox_override("panel", flat_box(Color(0.05, 0.06, 0.1, 0.94), Color(0.25, 0.28, 0.38), 1, 10, 0))
+	p.position = at
+	p.size = sz
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_child(p)
+	if title != "":
+		var bar := ColorRect.new()
+		bar.color = Color(0.7, 0.12, 0.14)
+		bar.size = Vector2(4, 18)
+		bar.position = Vector2(14, 13)
+		p.add_child(bar)
+		var tl := ui_label(title, 16, GOLD_TXT, italic_font, 3)
+		tl.position = Vector2(26, 9)
+		p.add_child(tl)
+	return p
+
+
+func best_of(tbl: Dictionary, stat_key: String, need_key: String) -> String:
+	var best := ""
+	var best_v := -99999
+	for id in tbl:
+		var d: Dictionary = tbl[id]
+		if int(d.get(need_key, 0)) > 0 and int(d.get(stat_key, 0)) > best_v:
+			best_v = int(d.get(stat_key, 0))
+			best = String(id)
+	return best
+
+
+func best_defender(tbl: Dictionary) -> String:
+	var best := ""
+	var best_v := 0
+	for id in tbl:
+		var d: Dictionary = tbl[id]
+		var v := int(d.get("tkl", 0)) + int(d.get("sack", 0)) * 3 + int(d.get("int", 0)) * 4
+		if v > best_v:
+			best_v = v
+			best = String(id)
+	return best
+
+
+## Four leader lines for one team: [[tag, name, line], ...]
+func leader_rows(tbl: Dictionary, home: bool) -> Array:
+	var out: Array = []
+	var nm := func(id: String) -> String:
+		if not home:
+			return id
+		return "Josh" if id == "you" else String(player_info(id)["name"])
+	var bp := best_of(tbl, "pass_yds", "pass_att")
+	if bp != "":
+		var d: Dictionary = tbl[bp]
+		out.append(["PASS", nm.call(bp), "%d/%d, %d yds, %d TD%s" % [int(d.get("pass_cmp", 0)), int(d.get("pass_att", 0)), int(d.get("pass_yds", 0)),
+			int(d.get("pass_td", 0)), (", %d INT" % int(d.get("pass_int", 0))) if int(d.get("pass_int", 0)) > 0 else ""]])
+	var br := best_of(tbl, "rush_yds", "rush_att")
+	if br != "":
+		var d2: Dictionary = tbl[br]
+		out.append(["RUSH", nm.call(br), "%d car, %d yds, %d TD" % [int(d2.get("rush_att", 0)), int(d2.get("rush_yds", 0)), int(d2.get("rush_td", 0))]])
+	var bc := best_of(tbl, "rec_yds", "rec")
+	if bc != "":
+		var d3: Dictionary = tbl[bc]
+		out.append(["REC", nm.call(bc), "%d rec, %d yds, %d TD" % [int(d3.get("rec", 0)), int(d3.get("rec_yds", 0)), int(d3.get("rec_td", 0))]])
+	var bd := best_defender(tbl)
+	if bd != "":
+		var d4: Dictionary = tbl[bd]
+		var parts := ["%d tkl" % int(d4.get("tkl", 0))]
+		if int(d4.get("sack", 0)) > 0:
+			parts.append("%d sack%s" % [int(d4["sack"]), "" if int(d4["sack"]) == 1 else "s"])
+		if int(d4.get("int", 0)) > 0:
+			parts.append("%d INT" % int(d4["int"]))
+		out.append(["DEF", nm.call(bd), ", ".join(PackedStringArray(parts))])
+	return out
+
+
+func show_box_score() -> void:
+	state = "box_score"
+	center.hide()
+	if book_panel:
+		book_panel.visible = false
+	if box_root:
+		box_root.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	box_root = Control.new()
+	box_root.size = vp
+	box_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(box_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.05, 0.9)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box_root.add_child(dim)
+	var W := 1180.0
+	var H := 712.0
+	var sc := minf(1.0, minf((vp.x - 24.0) / W, (vp.y - 16.0) / H))
+	var page := Control.new()
+	page.size = Vector2(W, H)
+	page.scale = Vector2(sc, sc)
+	page.position = (vp - Vector2(W, H) * sc) * 0.5
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box_root.add_child(page)
+	var hc := HOME_JERSEY.lightened(0.25)
+	var ac := opp_color()
+	var won := home_score > away_score
+	var had_ot := int((qscore["home"] as Array)[4]) + int((qscore["away"] as Array)[4]) > 0
+
+	# ---- header: big final score
+	var head := Panel.new()
+	head.add_theme_stylebox_override("panel", flat_box(Color(0.04, 0.05, 0.09, 0.97), Color(0.3, 0.32, 0.42), 1, 12, 0))
+	head.size = Vector2(W, 112)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_child(head)
+	var lstripe := slant(hc, hc.darkened(0.5), Vector2(420, 112), false, 26.0, hc, 0.0)
+	head.add_child(lstripe)
+	var rstripe := slant(ac.darkened(0.5), ac, Vector2(420, 112), true, 26.0, ac, 0.0)
+	rstripe.position = Vector2(W - 420, 0)
+	head.add_child(rstripe)
+	bs_label(head, "HEARTHFIELD", 16, Color(1, 1, 1, 0.75), Vector2(26, 18), 0.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font)
+	bs_label(head, "LEGENDS", 44, Color.WHITE, Vector2(24, 38), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 8)
+	var on := opponent_name().split(" ")
+	bs_label(head, on[0].to_upper(), 16, Color(1, 1, 1, 0.75), Vector2(W - 400, 18), 374.0, HORIZONTAL_ALIGNMENT_RIGHT, italic_font)
+	bs_label(head, opp_abbr(), 44, Color.WHITE, Vector2(W - 420, 38), 394.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 8)
+	bs_label(head, "FINAL / OT" if had_ot else "FINAL", 18, GOLD_TXT, Vector2(W * 0.5 - 100, 10), 200.0, HORIZONTAL_ALIGNMENT_CENTER, italic_font)
+	var hs := bs_label(head, str(home_score), 64, Color.WHITE if won else Color(0.55, 0.58, 0.66), Vector2(W * 0.5 - 190, 26), 140.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 10)
+	bs_label(head, "—", 40, Color(0.6, 0.62, 0.7), Vector2(W * 0.5 - 30, 40), 60.0, HORIZONTAL_ALIGNMENT_CENTER, head_font)
+	var as_ := bs_label(head, str(away_score), 64, Color.WHITE if not won else Color(0.55, 0.58, 0.66), Vector2(W * 0.5 + 50, 26), 140.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 10)
+	bs_label(head, "WIN" if won else "LOSS", 14, Color(0.4, 1.0, 0.55) if won else Color(1.0, 0.45, 0.4), Vector2(W * 0.5 - 100, 90), 200.0, HORIZONTAL_ALIGNMENT_CENTER, italic_font)
+
+	# ---- line score
+	var ls := bs_panel(page, Vector2(0, 124), Vector2(500, 132), "SCORING BY QUARTER")
+	var cols := ["1", "2", "3", "4"]
+	if had_ot:
+		cols.append("OT")
+	var cx := 190.0
+	var cw := (500.0 - cx - 80.0) / float(cols.size())
+	for i in cols.size():
+		bs_label(ls, String(cols[i]), 14, Color(0.6, 0.64, 0.74), Vector2(cx + cw * i, 40), cw, HORIZONTAL_ALIGNMENT_CENTER, italic_font)
+	bs_label(ls, "T", 14, GOLD_TXT, Vector2(500 - 80, 40), 60.0, HORIZONTAL_ALIGNMENT_CENTER, italic_font)
+	var rows2 := [["home", "LEGENDS", hc, home_score], ["away", opp_abbr(), ac, away_score]]
+	for ri in 2:
+		var row: Array = rows2[ri]
+		var ry := 64.0 + ri * 32.0
+		var chip := ColorRect.new()
+		chip.color = row[2]
+		chip.size = Vector2(6, 22)
+		chip.position = Vector2(18, ry + 2)
+		ls.add_child(chip)
+		bs_label(ls, String(row[1]), 20, Color.WHITE, Vector2(32, ry - 2), 150.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 4)
+		var arr: Array = qscore[row[0]]
+		for i in cols.size():
+			bs_label(ls, str(int(arr[i])), 20, Color(0.92, 0.94, 1.0), Vector2(cx + cw * i, ry - 2), cw, HORIZONTAL_ALIGNMENT_CENTER, head_font, 3)
+		var tw_ := (int(row[3]) > int(rows2[1 - ri][3]))
+		bs_label(ls, str(int(row[3])), 22, GOLD_TXT if tw_ else Color.WHITE, Vector2(500 - 80, ry - 3), 60.0, HORIZONTAL_ALIGNMENT_CENTER, head_font, 4)
+
+	# ---- scoring summary
+	var ss := bs_panel(page, Vector2(0, 266), Vector2(500, 300), "SCORING SUMMARY")
+	var shown := score_log.slice(maxi(score_log.size() - 10, 0))
+	if shown.is_empty():
+		bs_label(ss, "No points scored. A defensive slugfest.", 15, Color(0.6, 0.64, 0.74), Vector2(26, 46), 0.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font)
+	for i in shown.size():
+		var e: Dictionary = shown[i]
+		var ey := 42.0 + i * 25.0
+		var qc := ("OT" if int(e["q"]) >= 5 else "Q%d" % int(e["q"])) + " " + clk_str(float(e["clk"]))
+		bs_label(ss, qc, 13, Color(0.6, 0.64, 0.74), Vector2(16, ey + 2), 70.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+		var ch := ColorRect.new()
+		ch.color = hc if String(e["side"]) == "home" else ac
+		ch.size = Vector2(4, 18)
+		ch.position = Vector2(90, ey + 2)
+		ss.add_child(ch)
+		bs_label(ss, String(e["text"]), 14, Color.WHITE, Vector2(100, ey), 320.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+		bs_label(ss, "%d-%d" % [int(e["h"]), int(e["a"])], 14, GOLD_TXT, Vector2(420, ey), 66.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 2)
+
+	# ---- team stats, mirrored bars
+	var ts := bs_panel(page, Vector2(512, 124), Vector2(668, 442), "TEAM STATS")
+	bs_label(ts, "LEGENDS", 18, hc.lightened(0.3), Vector2(24, 38), 200.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 3)
+	bs_label(ts, opp_abbr(), 18, ac.lightened(0.3), Vector2(668 - 224, 38), 200.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 3)
+	var hy := tbv("home", "pass_yds") + tbv("home", "rush_yds")
+	var ay := tbv("away", "pass_yds") + tbv("away", "rush_yds")
+	var top_h := tbv("home", "top")
+	var top_a := tbv("away", "top")
+	var srows := [
+		["TOTAL YARDS", hy, ay, str(hy), str(ay)],
+		["PASSING", tbv("home", "pass_yds"), tbv("away", "pass_yds"), str(tbv("home", "pass_yds")), str(tbv("away", "pass_yds"))],
+		["RUSHING", tbv("home", "rush_yds"), tbv("away", "rush_yds"), str(tbv("home", "rush_yds")), str(tbv("away", "rush_yds"))],
+		["FIRST DOWNS", tbv("home", "fd"), tbv("away", "fd"), str(tbv("home", "fd")), str(tbv("away", "fd"))],
+		["3RD DOWN", tbv("home", "third_cv"), tbv("away", "third_cv"), "%d/%d" % [tbv("home", "third_cv"), tbv("home", "third_att")], "%d/%d" % [tbv("away", "third_cv"), tbv("away", "third_att")]],
+		["TURNOVERS", tbv("home", "to"), tbv("away", "to"), str(tbv("home", "to")), str(tbv("away", "to"))],
+		["SACKS", tbv("home", "sacks"), tbv("away", "sacks"), str(tbv("home", "sacks")), str(tbv("away", "sacks"))],
+		["POSSESSION", top_h, top_a, clk_str(top_h), clk_str(top_a)],
+	]
+	var mid := 334.0
+	var bar_max := 230.0
+	var tw := create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.set_parallel(true)
+	for i in srows.size():
+		var r: Array = srows[i]
+		var y := 72.0 + i * 45.0
+		bs_label(ts, String(r[0]), 13, Color(0.62, 0.66, 0.76), Vector2(mid - 80, y), 160.0, HORIZONTAL_ALIGNMENT_CENTER, italic_font, 2)
+		var hv := maxf(float(r[1]), 0.0)
+		var av := maxf(float(r[2]), 0.0)
+		var tot := maxf(hv + av, 1.0)
+		var track := ColorRect.new()
+		track.color = Color(1, 1, 1, 0.06)
+		track.size = Vector2(bar_max * 2.0 + 8.0, 8)
+		track.position = Vector2(mid - bar_max - 4.0, y + 24)
+		ts.add_child(track)
+		var hb := ColorRect.new()
+		hb.color = hc
+		hb.size = Vector2(0, 8)
+		hb.position = Vector2(mid - 4.0, y + 24)
+		ts.add_child(hb)
+		var ab := ColorRect.new()
+		ab.color = ac
+		ab.size = Vector2(0, 8)
+		ab.position = Vector2(mid + 4.0, y + 24)
+		ts.add_child(ab)
+		var hw := bar_max * hv / tot
+		var aw := bar_max * av / tot
+		tw.tween_property(hb, "size:x", hw, 0.5).set_delay(0.25 + i * 0.06).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(hb, "position:x", mid - 4.0 - hw, 0.5).set_delay(0.25 + i * 0.06).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(ab, "size:x", aw, 0.5).set_delay(0.25 + i * 0.06).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		var better_h := hv > av if String(r[0]) != "TURNOVERS" else hv < av
+		var better_a := av > hv if String(r[0]) != "TURNOVERS" else av < hv
+		bs_label(ts, String(r[3]), 20, Color.WHITE if better_h else Color(0.7, 0.73, 0.8), Vector2(24, y + 6), 90.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 3)
+		bs_label(ts, String(r[4]), 20, Color.WHITE if better_a else Color(0.7, 0.73, 0.8), Vector2(668 - 114, y + 6), 90.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 3)
+
+	# ---- leaders
+	var teams := [[game_stats, true, "LEGENDS LEADERS", hc], [away_stats, false, opp_abbr() + " LEADERS", ac]]
+	for ti in 2:
+		var tinfo: Array = teams[ti]
+		var lp := bs_panel(page, Vector2(ti * 596.0, 576), Vector2(584, 112), String(tinfo[2]))
+		var lr := leader_rows(tinfo[0], tinfo[1])
+		for i in lr.size():
+			var row3: Array = lr[i]
+			var ly := 36.0 + (i % 2) * 34.0
+			var lx := 18.0 + float(i / 2) * 286.0
+			var tagr := ColorRect.new()
+			var tcol: Color = tinfo[3]
+			tagr.color = tcol.darkened(0.2)
+			tagr.size = Vector2(44, 18)
+			tagr.position = Vector2(lx, ly + 3)
+			lp.add_child(tagr)
+			bs_label(lp, String(row3[0]), 12, Color.WHITE, Vector2(lx, ly + 2), 44.0, HORIZONTAL_ALIGNMENT_CENTER, italic_font, 2)
+			bs_label(lp, String(row3[1]), 15, GOLD_TXT if String(row3[1]) == "Josh" else Color.WHITE, Vector2(lx + 52, ly - 1), 220.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 2)
+			bs_label(lp, String(row3[2]), 12, Color(0.72, 0.76, 0.86), Vector2(lx + 52, ly + 15), 226.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+
+	bs_label(page, "[Enter] Continue", 16, Color(0.75, 0.78, 0.88), Vector2(W - 260, H - 20), 260.0, HORIZONTAL_ALIGNMENT_RIGHT, italic_font, 3)
+
+	# Entrance: fade + rise, scores slam in
+	page.modulate.a = 0.0
+	var py := page.position.y
+	page.position.y = py + 24.0
+	tw.tween_property(page, "modulate:a", 1.0, 0.25)
+	tw.tween_property(page, "position:y", py, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	for l in [hs, as_]:
+		var lb: Label = l
+		lb.pivot_offset = Vector2(70, 40)
+		lb.scale = Vector2(1.8, 1.8)
+		tw.tween_property(lb, "scale", Vector2.ONE, 0.3).set_delay(0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	play_sfx("chime", 0.05, -6.0)
+
+
+func close_box_score() -> void:
+	if box_root:
+		box_root.queue_free()
+		box_root = null
+	state = "game_over"
+	refresh_center()
+
+
+# ---------------------------------------------------------------- simulated-quarter recap (between your drives)
+
+var recap_root: Control
+var recap_after: Callable
+
+
+func show_sim_recap(title: String, lines: Array, after: Callable) -> void:
+	recap_after = after
+	state = "sim_recap"
+	center.hide()
+	if book_panel:
+		book_panel.visible = false
+	if recap_root:
+		recap_root.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	recap_root = Control.new()
+	recap_root.size = vp
+	recap_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(recap_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.05, 0.86)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	recap_root.add_child(dim)
+	var W := 1000.0
+	var row_h := 30.0
+	var H := 150.0 + row_h * float(lines.size()) + 50.0
+	var sc := minf(1.0, minf((vp.x - 24.0) / W, (vp.y - 16.0) / H))
+	var page := Panel.new()
+	page.add_theme_stylebox_override("panel", flat_box(Color(0.04, 0.05, 0.09, 0.97), Color(0.3, 0.32, 0.42), 1, 12, 0))
+	page.size = Vector2(W, H)
+	page.scale = Vector2(sc, sc)
+	page.position = (vp - Vector2(W, H) * sc) * 0.5
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	recap_root.add_child(page)
+	var hc := HOME_JERSEY.lightened(0.25)
+	var ac := opp_color()
+	var band := slant(Color(0.62, 0.07, 0.09), Color(0.3, 0.03, 0.05), Vector2(W * 0.55, 54), false, 18.0, GOLD, 0.0)
+	page.add_child(band)
+	bs_label(page, title, 32, Color.WHITE, Vector2(24, 8), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 6)
+	bs_label(page, "SIMULATED  ·  PLAY BY PLAY", 13, GOLD_TXT, Vector2(W * 0.55 + 16, 20), 0.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font, 2)
+	# Score strip
+	var sy := 70.0
+	var hchip := ColorRect.new()
+	hchip.color = hc
+	hchip.size = Vector2(8, 46)
+	hchip.position = Vector2(W * 0.5 - 300, sy)
+	page.add_child(hchip)
+	bs_label(page, "LEGENDS", 26, Color.WHITE, Vector2(W * 0.5 - 284, sy + 6), 180.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 4)
+	bs_label(page, "%d  —  %d" % [home_score, away_score], 40, GOLD_TXT, Vector2(W * 0.5 - 100, sy - 2), 200.0, HORIZONTAL_ALIGNMENT_CENTER, head_font, 6)
+	bs_label(page, opp_abbr(), 26, Color.WHITE, Vector2(W * 0.5 + 104, sy + 6), 180.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 4)
+	var achip := ColorRect.new()
+	achip.color = ac
+	achip.size = Vector2(8, 46)
+	achip.position = Vector2(W * 0.5 + 292, sy)
+	page.add_child(achip)
+	# Rows
+	var y := 136.0
+	var tw := create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.set_parallel(true)
+	for i in lines.size():
+		var ln := String(lines[i]).strip_edges()
+		var row := Control.new()
+		row.position = Vector2(0, y)
+		row.size = Vector2(W, row_h)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		page.add_child(row)
+		if ln.begins_with("—"):
+			var r := ColorRect.new()
+			r.color = Color(0.7, 0.12, 0.14)
+			r.size = Vector2(4, 18)
+			r.position = Vector2(24, 7)
+			row.add_child(r)
+			bs_label(row, ln.trim_prefix("—").trim_suffix("—").strip_edges() if not ln.contains("HALFTIME") else ln.replace("—", "").strip_edges(), 16, GOLD_TXT, Vector2(36, 3), W - 60.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font, 3)
+		elif ln.contains(":  ") and (ln.begins_with("1ST") or ln.begins_with("2ND") or ln.begins_with("3RD") or ln.begins_with("4TH")):
+			var parts := ln.split("   ", false, 1)
+			var is_home := ln.contains("LEGENDS:")
+			var big := ln.contains("TOUCHDOWN") or ln.contains("FIELD GOAL") or ln.contains("INTERCEPTED") or ln.contains("FUMBLE")
+			var stripe := ColorRect.new()
+			stripe.color = Color(hc.r, hc.g, hc.b, 0.16 if big else 0.07) if is_home else Color(ac.r, ac.g, ac.b, 0.16 if big else 0.07)
+			stripe.size = Vector2(W - 40, row_h - 4)
+			stripe.position = Vector2(20, 2)
+			row.add_child(stripe)
+			var chip := ColorRect.new()
+			chip.color = hc if is_home else ac
+			chip.size = Vector2(5, row_h - 4)
+			chip.position = Vector2(20, 2)
+			row.add_child(chip)
+			bs_label(row, parts[0], 14, Color(0.6, 0.64, 0.74), Vector2(34, 5), 100.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+			var rest := parts[1] if parts.size() > 1 else ""
+			bs_label(row, rest, 15, Color.WHITE if big else Color(0.82, 0.85, 0.92), Vector2(130, 4), W - 170.0, HORIZONTAL_ALIGNMENT_LEFT, head_font if big else null, 2)
+		else:
+			bs_label(row, ln, 15, Color(0.82, 0.85, 0.92), Vector2(36, 4), W - 60.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+		row.modulate.a = 0.0
+		tw.tween_property(row, "modulate:a", 1.0, 0.2).set_delay(0.1 + i * 0.07)
+		y += row_h
+	bs_label(page, "[Enter] Continue", 16, Color(0.75, 0.78, 0.88), Vector2(W - 280, H - 36), 256.0, HORIZONTAL_ALIGNMENT_RIGHT, italic_font, 3)
+	page.modulate.a = 0.0
+	tw.tween_property(page, "modulate:a", 1.0, 0.2)
+
+
+func close_sim_recap() -> void:
+	if recap_root:
+		recap_root.queue_free()
+		recap_root = null
+	var cb := recap_after
+	recap_after = Callable()
+	if cb.is_valid():
+		cb.call()
+
+
+# ================================================================== SETTINGS (volume) + SAVE & EXIT
+# Audio runs through 3 buses: Master, Music, SFX. The sliders set the bus volumes, so every
+# sound follows them. Values live in user://settings.cfg and are applied at startup.
+
+const SETTINGS_PATH := "user://settings.cfg"
+var vol := {"master": 0.8, "music": 0.7, "sfx": 0.9}
+var muted := false
+var settings_root: Control
+var settings_prev := ""
+var settings_sel := 0           # 0-2 sliders, 3 mute, 4 back, 5 save & exit
+var settings_confirm := false   # waiting on "really exit?"
+var settings_hits: Array = []   # [Rect2, kind, index]
+var settings_drag := -1         # slider being dragged with the mouse
+var settings_page: Control
+
+
+func setup_audio_buses() -> void:
+	for nm in ["Music", "SFX"]:
+		if AudioServer.get_bus_index(nm) == -1:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, nm)
+			AudioServer.set_bus_send(i, "Master")
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		for key in vol:
+			vol[key] = clampf(float(cf.get_value("audio", key, vol[key])), 0.0, 1.0)
+		muted = bool(cf.get_value("audio", "muted", false))
+	apply_volumes()
+
+
+func apply_volumes() -> void:
+	var names := {"master": "Master", "music": "Music", "sfx": "SFX"}
+	for key in names:
+		var i := AudioServer.get_bus_index(String(names[key]))
+		if i == -1:
+			continue
+		var v: float = vol[key]
+		AudioServer.set_bus_volume_db(i, linear_to_db(maxf(v, 0.0001)))
+		AudioServer.set_bus_mute(i, v <= 0.001 or (key == "master" and muted))
+
+
+func save_settings() -> void:
+	var cf := ConfigFile.new()
+	for key in vol:
+		cf.set_value("audio", key, vol[key])
+	cf.set_value("audio", "muted", muted)
+	cf.save(SETTINGS_PATH)
+
+
+func open_settings(confirm_exit := false) -> void:
+	if state == "settings":
+		return
+	settings_prev = state
+	state = "settings"
+	settings_sel = 5 if confirm_exit else 0
+	settings_confirm = confirm_exit
+	build_settings()
+
+
+func close_settings() -> void:
+	save_settings()
+	if settings_root:
+		settings_root.queue_free()
+		settings_root = null
+	state = settings_prev
+	settings_confirm = false
+	hub_dirty = true
+
+
+func settings_input(k: int) -> void:
+	if settings_confirm:
+		if k == KEY_ENTER or k == KEY_Y or k == KEY_SPACE:
+			save_and_quit()
+		elif k == KEY_ESCAPE or k == KEY_N or k == KEY_BACKSPACE:
+			settings_confirm = false
+			build_settings()
+		return
+	match k:
+		KEY_ESCAPE:
+			close_settings()
+			return
+		KEY_UP, KEY_W:
+			settings_sel = (settings_sel + 5) % 6
+		KEY_DOWN, KEY_S:
+			settings_sel = (settings_sel + 1) % 6
+		KEY_LEFT, KEY_A:
+			settings_nudge(-0.05)
+		KEY_RIGHT, KEY_D:
+			settings_nudge(0.05)
+		KEY_M:
+			settings_toggle_mute()
+		KEY_ENTER, KEY_SPACE:
+			settings_activate(settings_sel)
+			return
+	build_settings()
+
+
+func settings_nudge(d: float) -> void:
+	var keys := ["master", "music", "sfx"]
+	if settings_sel < 3:
+		var key: String = keys[settings_sel]
+		vol[key] = clampf(snappedf(float(vol[key]) + d, 0.05), 0.0, 1.0)
+		apply_volumes()
+		if key != "music":
+			play_sfx("chime", 0.0, -8.0)
+
+
+func settings_toggle_mute() -> void:
+	muted = not muted
+	apply_volumes()
+
+
+func settings_activate(i: int) -> void:
+	match i:
+		3:
+			settings_toggle_mute()
+			build_settings()
+		4:
+			close_settings()
+		5:
+			settings_confirm = true
+			build_settings()
+		_:
+			pass
+
+
+## Mouse: click buttons, click or drag along a slider.
+func settings_mouse(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	var mm := event as InputEventMouseMotion
+	if mb and mb.button_index == MOUSE_BUTTON_LEFT:
+		if not mb.pressed:
+			if settings_drag >= 0:
+				settings_drag = -1
+				play_sfx("chime", 0.0, -8.0)
+			return
+		for h in settings_hits:
+			var r: Rect2 = h[0]
+			if r.has_point(mb.position):
+				get_viewport().set_input_as_handled()
+				var kind := String(h[1])
+				var idx := int(h[2])
+				match kind:
+					"slider":
+						settings_sel = idx
+						settings_drag = idx
+						settings_set_from_mouse(idx, r, mb.position.x)
+					"button":
+						settings_sel = idx
+						settings_activate(idx)
+					"yes":
+						save_and_quit()
+					"no":
+						settings_confirm = false
+						build_settings()
+				return
+	elif mm and settings_drag >= 0:
+		for h in settings_hits:
+			if String(h[1]) == "slider" and int(h[2]) == settings_drag:
+				settings_set_from_mouse(settings_drag, h[0], mm.position.x)
+				get_viewport().set_input_as_handled()
+				return
+
+
+func settings_set_from_mouse(idx: int, r: Rect2, x: float) -> void:
+	var key: String = ["master", "music", "sfx"][idx]
+	vol[key] = clampf(snappedf((x - r.position.x) / r.size.x, 0.01), 0.0, 1.0)
+	apply_volumes()
+	build_settings()
+
+
+func build_settings() -> void:
+	if settings_root:
+		settings_root.queue_free()
+	settings_hits = []
+	var vp := get_viewport().get_visible_rect().size
+	settings_root = Control.new()
+	settings_root.size = vp
+	settings_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(settings_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.05, 0.88)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	settings_root.add_child(dim)
+	var W := 640.0
+	var H := 470.0
+	var sc := minf(1.0, minf((vp.x - 24.0) / W, (vp.y - 16.0) / H))
+	var page := Panel.new()
+	page.add_theme_stylebox_override("panel", flat_box(Color(0.04, 0.05, 0.09, 0.98), Color(0.3, 0.32, 0.42), 1, 12, 0))
+	page.size = Vector2(W, H)
+	page.scale = Vector2(sc, sc)
+	var origin := (vp - Vector2(W, H) * sc) * 0.5
+	page.position = origin
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	settings_root.add_child(page)
+	settings_page = page
+	var to_screen := func(r: Rect2) -> Rect2:
+		return Rect2(origin + r.position * sc, r.size * sc)
+	var band := slant(Color(0.62, 0.07, 0.09), Color(0.3, 0.03, 0.05), Vector2(W * 0.6, 54), false, 18.0, GOLD, 0.0)
+	page.add_child(band)
+	bs_label(page, "SETTINGS", 32, Color.WHITE, Vector2(24, 8), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 6)
+	var rows := [["MASTER VOLUME", "master"], ["MUSIC", "music"], ["SOUND EFFECTS", "sfx"]]
+	var y := 84.0
+	for i in 3:
+		var hot := settings_sel == i and not settings_confirm
+		var key := String(rows[i][1])
+		var v: float = vol[key]
+		var lab := bs_label(page, String(rows[i][0]), 18, GOLD_TXT if hot else Color(0.8, 0.83, 0.9), Vector2(32, y), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 3)
+		lab.modulate.a = 1.0
+		bs_label(page, "%d%%" % int(round(v * 100.0)), 18, Color.WHITE, Vector2(W - 112, y), 80.0, HORIZONTAL_ALIGNMENT_RIGHT, head_font, 3)
+		var tr_rect := Rect2(32, y + 34, W - 64, 12)
+		var track := ColorRect.new()
+		track.color = Color(1, 1, 1, 0.1)
+		track.position = tr_rect.position
+		track.size = tr_rect.size
+		page.add_child(track)
+		var fill := ColorRect.new()
+		fill.color = Color(0.85, 0.2, 0.22) if hot else Color(0.55, 0.15, 0.18)
+		fill.position = tr_rect.position
+		fill.size = Vector2(tr_rect.size.x * v, tr_rect.size.y)
+		page.add_child(fill)
+		var knob := Panel.new()
+		knob.add_theme_stylebox_override("panel", flat_box(Color.WHITE if hot else Color(0.8, 0.82, 0.88), GOLD if hot else Color(0.3, 0.3, 0.4), 2, 11, 0))
+		knob.size = Vector2(22, 22)
+		knob.position = Vector2(tr_rect.position.x + tr_rect.size.x * v - 11, tr_rect.position.y - 5)
+		knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		page.add_child(knob)
+		settings_hits.append([to_screen.call(Rect2(tr_rect.position - Vector2(10, 14), tr_rect.size + Vector2(20, 28))), "slider", i])
+		y += 76
+	# Mute toggle
+	var mute_r := Rect2(32, y + 4, 260, 44)
+	settings_button(page, mute_r, ("SOUND: MUTED" if muted else "SOUND: ON") + "   (M)", settings_sel == 3 and not settings_confirm, Color(0.55, 0.12, 0.14) if muted else Color(0.12, 0.3, 0.2))
+	settings_hits.append([to_screen.call(mute_r), "button", 3])
+	y += 70
+	var back_r := Rect2(32, y, 260, 48)
+	settings_button(page, back_r, "BACK   (Esc)", settings_sel == 4 and not settings_confirm, Color(0.1, 0.16, 0.3))
+	settings_hits.append([to_screen.call(back_r), "button", 4])
+	var exit_r := Rect2(W - 32 - 260, y, 260, 48)
+	settings_button(page, exit_r, "SAVE & EXIT GAME", settings_sel == 5 and not settings_confirm, Color(0.5, 0.08, 0.1))
+	settings_hits.append([to_screen.call(exit_r), "button", 5])
+	bs_label(page, "↑↓ choose   ←→ adjust   Enter select   or use the mouse", 13, Color(0.55, 0.6, 0.72), Vector2(0, H - 30), W, HORIZONTAL_ALIGNMENT_CENTER, italic_font, 2)
+	if settings_confirm:
+		settings_hits = []
+		var cover := ColorRect.new()
+		cover.color = Color(0, 0, 0, 0.72)
+		cover.size = Vector2(W, H)
+		cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		page.add_child(cover)
+		var msg := "Exit Gridiron Legends?"
+		var sub := "Your career will be saved first."
+		if exhibition or settings_prev == "menu":
+			sub = "Nothing to save."
+		elif settings_prev in ["pre_snap", "play", "after_play", "sim_recap"]:
+			sub = "Your career is saved, but this game in progress won't count."
+		bs_label(page, msg, 28, Color.WHITE, Vector2(0, 150), W, HORIZONTAL_ALIGNMENT_CENTER, head_font, 6)
+		bs_label(page, sub, 16, Color(0.78, 0.82, 0.9), Vector2(0, 196), W, HORIZONTAL_ALIGNMENT_CENTER, null, 3)
+		var yes_r := Rect2(W * 0.5 - 230, 250, 210, 50)
+		var no_r := Rect2(W * 0.5 + 20, 250, 210, 50)
+		settings_button(page, yes_r, "YES, EXIT  (Enter)", true, Color(0.55, 0.08, 0.1))
+		settings_button(page, no_r, "CANCEL  (Esc)", false, Color(0.1, 0.16, 0.3))
+		settings_hits.append([to_screen.call(yes_r), "yes", 0])
+		settings_hits.append([to_screen.call(no_r), "no", 0])
+
+
+func settings_button(page: Control, r: Rect2, txt: String, hot: bool, col: Color) -> void:
+	var b := slant(col.lightened(0.15) if hot else col, col.darkened(0.4), r.size, false, 8.0, Color.WHITE if hot else col.lightened(0.3), 2.0 if hot else 1.0)
+	b.position = r.position
+	if hot:
+		b.glow = 1.0
+	page.add_child(b)
+	bs_label(b, txt, 16, Color.WHITE, Vector2(0, r.size.y * 0.5 - 12), r.size.x, HORIZONTAL_ALIGNMENT_CENTER, head_font, 3)
+
+
+## Save (if there's a career to save) and close the game cleanly.
+func save_and_quit() -> void:
+	save_settings()
+	var real_state := settings_prev if state == "settings" else state
+	var keep := state
+	state = real_state
+	if real_state not in ["menu", "career_over", "name_entry", "cutscene"] and not exhibition:
+		save_game()
+	state = keep
+	get_tree().quit()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_and_quit()

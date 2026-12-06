@@ -55,6 +55,8 @@ const SKILL_TREE := [
 			"desc": "Keep churning for extra yards after contact.", "per": "+35% yards after contact"},
 		{"id": "earthquake", "name": "EARTHQUAKE", "max": 1, "req": "battering_ram", "row": 3, "col": -1,
 			"desc": "Ultimate: trucking a defender blasts everyone within 3 yards.", "per": "Ultimate"},
+		{"id": "shockwave", "name": "SHOCKWAVE", "max": 1, "req": "leg_drive", "row": 3, "col": 1,
+			"desc": "Unlocks the SHOCKWAVE power (key 6): slam the ground and blast every defender within 4 yards off their feet.", "per": "New power: Shockwave"},
 		{"id": "unstoppable", "name": "UNSTOPPABLE", "max": 1, "req": "earthquake", "row": 4, "col": 0,
 			"desc": "Capstone: the first tackle attempt of each DRIVE always fails.", "per": "Capstone"},
 	]},
