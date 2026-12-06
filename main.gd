@@ -10710,7 +10710,10 @@ void fragment() {
 func upgrade_graphics() -> void:
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_4X
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	# FXAA and indirect light only exist in the Forward+ and Mobile renderers
+	var has_screen_space_fx := RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	if has_screen_space_fx:
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	# Richer lighting: indirect light bounce, softer AO, filmic ACES tonemapping
 	world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	world_env.tonemap_exposure = 1.05
@@ -10718,8 +10721,9 @@ func upgrade_graphics() -> void:
 	world_env.ssao_enabled = true
 	world_env.ssao_radius = 1.4
 	world_env.ssao_intensity = 2.2
-	world_env.ssil_enabled = true
-	world_env.ssil_intensity = 0.8
+	if has_screen_space_fx:
+		world_env.ssil_enabled = true
+		world_env.ssil_intensity = 0.8
 	world_env.adjustment_saturation = 1.18
 	world_env.adjustment_contrast = 1.06
 	world_env.glow_hdr_threshold = 0.9
@@ -14241,7 +14245,7 @@ func show_levelup_fancy() -> void:
 	go.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	go.position = Vector2(0, vp.y - 60)
 	lu_root.add_child(go)
-	var pulse := create_tween().set_loops()
+	var pulse := go.create_tween().set_loops()
 	pulse.tween_property(go, "modulate:a", 0.25, 0.6)
 	pulse.tween_property(go, "modulate:a", 1.0, 0.6)
 	# Animate: title slams in, number counts up with a tick per level, bar fills
