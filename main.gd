@@ -91,8 +91,8 @@ const SLOT_NAMES := {"QB": "Quarterback", "RB": "Running Back", "FB": "Fullback"
 
 const TOWN_ORIGIN := Vector3(60, -300, 26)   # far below the stadium, out of sight
 const GATE_SPOT := Vector2(0, -19)
-const UPGRADE_COST := 60          # times the teammate's current level
-const MAX_MATE_LEVEL := 10
+const UPGRADE_COST := 6           # gold per level for a teammate upgrade (cost = 20 + 6 x level)
+const MAX_MATE_LEVEL := 99
 
 # --- Career ---
 var stats := {"speed": 1, "power": 1, "break_tackle": 1, "agility": 1}
@@ -337,7 +337,7 @@ func _ready() -> void:
 	mate_lv["coach"] = 1
 	roster = BASE_ROSTER.duplicate(true)
 	for r in roster:
-		mate_lv[r["id"]] = int(r["lv"])
+		mate_lv[r["id"]] = start_lv(int(r["lv"]))
 	build_town()
 	features_ready()
 	show_menu()
@@ -1417,6 +1417,21 @@ func end_season(note: String) -> void:
 	start_game()
 
 
+## Starters get better by playing: +2 levels for a win, +1 for a loss (up to 99).
+func mates_after_game(won: bool) -> String:
+	if exhibition:
+		return ""
+	var gain := 2 if won else 1
+	var seen := {}
+	for slot in lineup:
+		var pid := String(lineup[slot])
+		if pid == "you" or pid == "" or seen.has(pid):
+			continue
+		seen[pid] = true
+		mate_lv[pid] = mini(mate_lvl(pid) + gain, MAX_MATE_LEVEL)
+	return "Your starters gained +%d level%s.\n" % [gain, "" if gain == 1 else "s"]
+
+
 func finish_game() -> void:
 	state = "game_over"
 	if game_live:
@@ -1455,6 +1470,7 @@ func finish_game() -> void:
 		t += "Loss. (+40 XP, +%d gold)\n" % earned_gold
 		add_xp(40)
 	gold += earned_gold
+	t += mates_after_game(won)
 	t += post_game_extras(won)
 	best_game_yards = maxi(best_game_yards, game_yards)
 	check_recruits()
@@ -1606,10 +1622,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == "scout":
 		if k >= KEY_1 and k <= KEY_6:
+			scout_sel = k - KEY_1
 			sign_recruit(k - KEY_1)
-		elif k == KEY_E or k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_ESCAPE:
-			state = "town"
-			dialog_label.hide()
+		elif k == KEY_LEFT or k == KEY_A:
+			scout_move(-1)
+		elif k == KEY_RIGHT or k == KEY_D:
+			scout_move(1)
+		elif k == KEY_UP or k == KEY_W:
+			scout_move(-3)
+		elif k == KEY_DOWN or k == KEY_S:
+			scout_move(3)
+		elif k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
+			sign_recruit(scout_sel)
+		elif k == KEY_E or k == KEY_ESCAPE:
+			close_scout()
 		return
 	if state == "shop":
 		match k:
@@ -2926,8 +2952,52 @@ func toggle_god_mode() -> void:
 	update_hud()
 
 
-func mate_level(id: String) -> int:
+## A teammate's real level, 1-99 (what the Depth Chart shows).
+func mate_lvl(id: String) -> int:
 	return int(mate_lv.get(id, 1))
+
+
+## Gameplay strength on the old 1-10 scale, worked out from his ratings (OVR 48 = 1 ... OVR 95+ = 10).
+## All the on-field formulas (blocks, catches, routes, sims) read this.
+func mate_level(id: String) -> int:
+	return clampi(1 + (ovr(id) - 48) / 5, 1, 10)
+
+
+## Old data levels (1-6) to the 1-99 scale: 1 -> 1, 2 -> 11, 4 -> 31, 6 -> 51.
+func start_lv(old: int) -> int:
+	return clampi(1 + (old - 1) * 10, 1, MAX_MATE_LEVEL)
+
+
+func mate_cost(lv: int) -> int:
+	return 20 + UPGRADE_COST * lv
+
+
+# ---- Teammate ratings: four stats per position, like Josh's
+const POS_STATS := {
+	"QB": [["arm", "ARM", "Arm Strength"], ["accuracy", "ACC", "Accuracy"], ["mobility", "MOB", "Mobility"], ["vision", "VIS", "Vision"]],
+	"RB": [["speed", "SPD", "Speed"], ["power", "POW", "Power"], ["break_tackle", "BTK", "Break Tackle"], ["agility", "AGI", "Agility"]],
+	"FB": [["run_block", "RBK", "Run Block"], ["strength", "STR", "Strength"], ["power", "POW", "Power"], ["speed", "SPD", "Speed"]],
+	"WR": [["speed", "SPD", "Speed"], ["hands", "HND", "Hands"], ["route", "RTE", "Route Running"], ["release", "REL", "Release"]],
+	"TE": [["hands", "HND", "Hands"], ["run_block", "RBK", "Run Block"], ["strength", "STR", "Strength"], ["route", "RTE", "Route Running"]],
+	"OL": [["pass_block", "PBK", "Pass Block"], ["run_block", "RBK", "Run Block"], ["strength", "STR", "Strength"], ["awareness", "AWR", "Awareness"]],
+}
+
+
+func pos_stats(pos: String) -> Array:
+	return POS_STATS.get(pos, POS_STATS["OL"])
+
+
+## One rating, 1-99. Each player has his own starting strengths (from his id) and climbs to ~99 at level 99.
+func mate_stat(id: String, key: String) -> int:
+	if id == "you":
+		return int(minf(stat_val(key), 99.0)) if stats.has(key) else 0
+	var lv := mate_lvl(id)
+	var base := 38 + absi(hash(id + key)) % 18          # 38-55
+	var info := player_info(id)
+	var keys := pos_stats(String(info.get("pos", "OL")))
+	if keys.size() > 0 and String(keys[absi(hash(id)) % keys.size()][0]) == key:
+		base += 8                                        # his signature skill
+	return clampi(int(round(float(base) + float(99 - base) * float(lv - 1) / 98.0)), 1, 99)
 
 
 func build_town() -> void:
@@ -3013,6 +3083,17 @@ func build_town() -> void:
 	stag.modulate = Color(1.0, 0.6, 0.4)
 	stag.position = Vector3(SCOUT_SPOT.x, 2.75, SCOUT_SPOT.y)
 	town_root.add_child(stag)
+	scout_alert = Label3D.new()
+	scout_alert.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	scout_alert.text = "!"
+	scout_alert.fixed_size = true
+	scout_alert.font_size = 64
+	scout_alert.pixel_size = 0.0012
+	scout_alert.outline_size = 14
+	scout_alert.modulate = Color(1.0, 0.25, 0.2)
+	scout_alert.position = Vector3(SCOUT_SPOT.x, 3.6, SCOUT_SPOT.y)
+	scout_alert.visible = false
+	town_root.add_child(scout_alert)
 	town_obstacles.append({"c": SCOUT_SPOT, "r": 0.7})
 	town_spots.append({"kind": "scout", "name": "Scout", "pos": SCOUT_SPOT + Vector2(1.2, 0.8)})
 
@@ -3162,9 +3243,9 @@ func refresh_tags() -> void:
 			tag.text = "%s\n%s" % [m["name"], m["pos"]]
 			tag.modulate = Color(0.7, 1.0, 0.7)
 		else:
-			var lv := mate_level(m["id"])
+			var lv := mate_lvl(m["id"])
 			tag.text = "%s  Lv %d\n%s" % [m["name"], lv, m["pos"]]
-			var can := lv < MAX_MATE_LEVEL and gold >= UPGRADE_COST * lv
+			var can := lv < MAX_MATE_LEVEL and gold >= mate_cost(lv)
 			tag.modulate = Color(1.0, 0.9, 0.3) if can else Color.WHITE
 
 
@@ -3371,13 +3452,13 @@ func show_dialog(extra: String = "") -> void:
 			t += "\"%s\"" % lines[dialog_line % (lines.size() + 1)]
 		t += "\n\n[1] Keep talking     [E] Leave"
 	else:
-		var lv := mate_level(m["id"])
-		t = "%s  —  %s  (Lv %d)\n\n\"%s\"" % [m["name"], m["pos"], lv, lines[dialog_line % lines.size()]]
+		var lv := mate_lvl(m["id"])
+		t = "%s  —  %s  (Lv %d · OVR %d)\n\n\"%s\"" % [m["name"], m["pos"], lv, ovr(m["id"]), lines[dialog_line % lines.size()]]
 		t += "\n\nUpgrade effect: " + upgrade_text(m["id"])
 		if lv >= MAX_MATE_LEVEL:
 			t += "\n\n[1] Keep talking     MAXED OUT     [E] Leave"
 		else:
-			t += "\n\n[1] Keep talking     [2] Upgrade to Lv %d (%d gold, you have %d)     [E] Leave" % [lv + 1, UPGRADE_COST * lv, gold]
+			t += "\n\n[1] Keep talking     [2] Upgrade to Lv %d (%d gold, you have %d)     [E] Leave" % [lv + 1, mate_cost(lv), gold]
 	if extra != "":
 		t += "\n\n" + extra
 	dialog_label.text = t
@@ -3402,10 +3483,10 @@ func try_upgrade() -> void:
 	var m: Dictionary = dialog_mate["data"]
 	if m["id"] == "coach":
 		return
-	var lv := mate_level(m["id"])
+	var lv := mate_lvl(m["id"])
 	if lv >= MAX_MATE_LEVEL:
 		return
-	var cost := UPGRADE_COST * lv
+	var cost := mate_cost(lv)
 	if gold < cost:
 		show_dialog("Not enough gold yet. Win some games!")
 		return
@@ -4804,7 +4885,11 @@ func ovr(id: String) -> int:
 		for k in stat_keys():
 			tot += minf(stat_val(k), 99.0)
 		return clampi(int(40.0 + tot / 4.0 * 0.6), 40, 99)
-	return clampi(45 + mate_level(id) * 5 + absi(hash(id)) % 8, 40, 99)
+	var keys := pos_stats(String(player_info(id).get("pos", "OL")))
+	var tot := 0
+	for k in keys:
+		tot += mate_stat(id, String(k[0]))
+	return clampi(tot / maxi(keys.size(), 1), 1, 99)
 
 
 func depth_entries(gi: int) -> Array:
@@ -4824,36 +4909,73 @@ func depth_entries(gi: int) -> Array:
 
 
 func build_team_ui(layer: CanvasLayer) -> void:
+	# Madden-style depth chart: title, position bar, column header, featured player, rows, footer
 	team_panel = PanelContainer.new()
-	team_panel.add_theme_stylebox_override("panel", flat_box(Color(0.02, 0.035, 0.07, 0.98), GOLD, 2, 8, 20))
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.015, 0.025, 0.06, 0.97)
+	psb.border_color = Color(0.2, 0.26, 0.4)
+	psb.set_border_width_all(1)
+	psb.set_corner_radius_all(4)
+	psb.set_content_margin_all(22)
+	team_panel.add_theme_stylebox_override("panel", psb)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", 0)
 	team_panel.add_child(v)
-	team_head = mk_label("", 30, GOLD_TXT, 8)
+	team_head = mk_label("DEPTH CHART", 30, Color.WHITE, 6)
 	team_head.add_theme_font_override("font", head_font)
 	v.add_child(team_head)
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 18)
-	v.add_child(h)
-	team_left = VBoxContainer.new()
-	team_left.add_theme_constant_override("separation", 6)
-	team_left.custom_minimum_size = Vector2(230, 0)
-	h.add_child(team_left)
-	team_right = VBoxContainer.new()
-	team_right.add_theme_constant_override("separation", 8)
-	team_right.custom_minimum_size = Vector2(640, 0)
-	h.add_child(team_right)
+	var rule := ColorRect.new()
+	rule.color = Color(0.7, 0.12, 0.14)
+	rule.custom_minimum_size = Vector2(0, 2)
+	v.add_child(rule)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 14)
+	v.add_child(gap)
+	team_left = VBoxContainer.new()    # position bar + column header + featured card
+	team_left.add_theme_constant_override("separation", 0)
+	v.add_child(team_left)
+	team_right = VBoxContainer.new()   # the rows
+	team_right.add_theme_constant_override("separation", 2)
+	v.add_child(team_right)
+	var gap2 := Control.new()
+	gap2.custom_minimum_size = Vector2(0, 12)
+	v.add_child(gap2)
 	team_info = RichTextLabel.new()
 	team_info.bbcode_enabled = true
 	team_info.fit_content = true
 	team_info.scroll_active = false
-	team_info.custom_minimum_size = Vector2(890, 0)
-	team_info.add_theme_font_size_override("normal_font_size", 16)
+	team_info.custom_minimum_size = Vector2(TEAM_W, 0)
+	team_info.add_theme_font_size_override("normal_font_size", 15)
 	v.add_child(team_info)
-	var hint := mk_label("[A/D] Position    [W/S] Player    [Enter] Pick, then Enter on another to swap    [U] Upgrade    [M] Close", 15, Color(0.7, 0.75, 0.85))
+	var hint := mk_label("◄ A / D ►  position     W / S  player     ENTER  pick, then ENTER on another to swap     U  upgrade     M  back", 14, Color(0.62, 0.68, 0.8))
 	v.add_child(hint)
 	team_panel.hide()
 	layer.add_child(team_panel)
+
+
+const TEAM_W := 960.0
+const TEAM_COLS := [["DEPTH", 80.0], ["NAME", 250.0], ["POS", 64.0], ["LV", 64.0], ["OVR", 78.0]]   # then 4 stat columns
+const TEAM_STAT_W := 106.0
+
+
+## One table cell.
+func team_cell(txt: String, w: float, size: int, col: Color, center_it := true, font: Font = null) -> Label:
+	var l := mk_label(txt, size, col, 3)
+	l.custom_minimum_size = Vector2(w, 0)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if center_it:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if font:
+		l.add_theme_font_override("font", font)
+	return l
+
+
+func rating_col(v: int) -> Color:
+	if v >= 85:
+		return Color(0.45, 1.0, 0.55)
+	if v >= 70:
+		return Color(1.0, 0.86, 0.35)
+	return Color(0.92, 0.94, 1.0)
 
 
 func open_team() -> void:
@@ -4863,13 +4985,20 @@ func open_team() -> void:
 	team_mark = -1
 	center.hide()
 	dialog_label.hide()
+	if book_panel:
+		book_panel.visible = false   # the playbook goes away while you're in the depth chart
+	if tip_panel:
+		tip_panel.hide()
 	refresh_team()
 	team_panel.show()
+	team_panel.move_to_front()
 
 
 func close_team() -> void:
 	team_panel.hide()
 	state = team_return_state
+	if book_panel and book_open:
+		book_panel.visible = true
 	if state == "after_play" or state == "game_over":
 		refresh_center()
 	elif state == "pre_snap":
@@ -4880,39 +5009,150 @@ func close_team() -> void:
 func slot_effect(slot: String) -> String:
 	match SLOT_POS.get(slot, ""):
 		"OL":
-			return "Linemen: each level = blocks held 0.25s longer and less pushback."
+			return "Linemen: higher OVR = blocks held longer and less pushback. Pass Block matters most on throws, Run Block on runs."
 		"FB":
-			return "Fullback: lead-blocks a linebacker on run plays; levels make it last longer."
+			return "Fullback: lead-blocks a linebacker on run plays; a higher OVR makes the block last longer."
 		"QB":
-			return "Quarterback: runs the offense (you, in a QB career)."
+			return "Quarterback: runs the offense (you, in a QB career). Accuracy and Arm decide how well he throws in sims."
 		"WR", "TE":
-			return "Receivers: levels = faster routes, surer hands, better running after the catch (QB career)."
+			return "Receivers: higher OVR = sharper routes, surer hands and better running after the catch."
 		"RB":
 			return "Halfback: catches checkdowns and runs after the catch (QB career)."
 	return ""
 
 
 func refresh_team() -> void:
-	team_head.text = "DEPTH CHART        Gold %d" % gold
+	var g: Dictionary = DEPTH_GROUPS[team_group]
+	var keys := pos_stats(String(g["pos"]))
 	clear_children(team_left)
-	for gi in DEPTH_GROUPS.size():
-		var g: Dictionary = DEPTH_GROUPS[gi]
-		var pc := PanelContainer.new()
-		var sel := gi == team_group
-		pc.add_theme_stylebox_override("panel", flat_box(Color(0.15, 0.3, 0.55) if sel else Color(0.06, 0.08, 0.13),
-			Color(1.0, 0.85, 0.3) if sel else Color(0.2, 0.25, 0.35), 2 if sel else 1, 8, 8))
-		var hb := HBoxContainer.new()
-		var ab := mk_label(g["label"], 20, Color(1.0, 0.85, 0.3) if sel else Color(0.6, 0.75, 1.0), 4)
-		ab.custom_minimum_size = Vector2(44, 0)
-		hb.add_child(ab)
-		hb.add_child(mk_label(g["name"], 16, Color.WHITE if sel else Color(0.75, 0.78, 0.85), 3))
-		pc.add_child(hb)
-		team_left.add_child(pc)
-
 	clear_children(team_right)
+	# ---- position bar:  [◄ A]  HEARTHFIELD LEGENDS      Wide Receivers  WR  [D ►]
+	var bar := PanelContainer.new()
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.09, 0.1, 0.13)
+	bsb.border_color = Color(0.3, 0.32, 0.38)
+	bsb.border_width_bottom = 1
+	bsb.content_margin_left = 10
+	bsb.content_margin_right = 10
+	bsb.content_margin_top = 6
+	bsb.content_margin_bottom = 6
+	bar.add_theme_stylebox_override("panel", bsb)
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 12)
+	bar.add_child(bh)
+	bh.add_child(team_cell("◄ A", 50, 14, Color(0.7, 0.74, 0.85)))
+	var tn := team_cell("HEARTHFIELD LEGENDS", 400, 22, Color.WHITE, false, italic_font)
+	bh.add_child(tn)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bh.add_child(spacer)
+	bh.add_child(team_cell(String(g["name"]).to_upper(), 240, 16, Color(0.75, 0.8, 0.92), false))
+	bh.add_child(team_cell(String(g["label"]), 48, 24, GOLD_TXT, true, italic_font))
+	bh.add_child(team_cell("D ►", 50, 14, Color(0.7, 0.74, 0.85)))
+	team_left.add_child(bar)
+	# ---- column header
+	var hdr_pc := PanelContainer.new()
+	var hsb := StyleBoxFlat.new()
+	hsb.bg_color = Color(0.62, 0.64, 0.68)
+	hsb.content_margin_top = 4
+	hsb.content_margin_bottom = 4
+	hdr_pc.add_theme_stylebox_override("panel", hsb)
+	var hh := HBoxContainer.new()
+	hh.add_theme_constant_override("separation", 0)
+	hdr_pc.add_child(hh)
+	for c in TEAM_COLS:
+		var hl := team_cell(String(c[0]), float(c[1]), 15, Color(0.08, 0.09, 0.12), String(c[0]) != "NAME", head_font)
+		hl.remove_theme_constant_override("outline_size")
+		hh.add_child(hl)
+	for k in keys:
+		var kl := team_cell(String(k[1]), TEAM_STAT_W, 15, Color(0.08, 0.09, 0.12), true, head_font)
+		kl.remove_theme_constant_override("outline_size")
+		hh.add_child(kl)
+	team_left.add_child(hdr_pc)
+
 	var entries := depth_entries(team_group)
 	team_card = clampi(team_card, 0, entries.size() - 1)
-	var backup_n := 2
+	# ---- featured player (the one you're on), gold banner like Madden's
+	var fe: Dictionary = entries[team_card]
+	var fid: String = fe["id"]
+	var finfo := player_info(fid)
+	var feat := PanelContainer.new()
+	var gtex := GradientTexture2D.new()
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.95, 0.78, 0.25))
+	grad.set_color(1, Color(0.12, 0.13, 0.17))
+	gtex.gradient = grad
+	gtex.fill_from = Vector2(0, 0)
+	gtex.fill_to = Vector2(1, 0)
+	gtex.width = 256
+	gtex.height = 8
+	var fsb := StyleBoxTexture.new()
+	fsb.texture = gtex
+	fsb.content_margin_left = 14
+	fsb.content_margin_right = 14
+	fsb.content_margin_top = 8
+	fsb.content_margin_bottom = 8
+	feat.add_theme_stylebox_override("panel", fsb)
+	var fh := HBoxContainer.new()
+	fh.add_theme_constant_override("separation", 16)
+	feat.add_child(fh)
+	var badge := PanelContainer.new()
+	var bgs := StyleBoxFlat.new()
+	bgs.bg_color = Color(0.97, 0.97, 0.95)
+	bgs.set_corner_radius_all(48)
+	bgs.border_color = HOME_JERSEY
+	bgs.set_border_width_all(4)
+	bgs.set_content_margin_all(6)
+	badge.add_theme_stylebox_override("panel", bgs)
+	var em := team_cell("L", 70, 46, HOME_JERSEY, true, italic_font)
+	em.custom_minimum_size = Vector2(70, 70)
+	em.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_child(em)
+	fh.add_child(badge)
+	var face := TextureRect.new()
+	face.texture = face_tex(fid)
+	face.custom_minimum_size = Vector2(92, 92)
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	fh.add_child(face)
+	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 2)
+	fv.alignment = BoxContainer.ALIGNMENT_CENTER
+	fv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fh.add_child(fv)
+	var big := mk_label(String(finfo["name"]).to_upper(), 34, Color.WHITE, 8)
+	big.add_theme_font_override("font", head_font)
+	fv.add_child(big)
+	var lvl_f: int = level if fid == "you" else mate_lvl(fid)
+	var meta := RichTextLabel.new()
+	meta.bbcode_enabled = true
+	meta.fit_content = true
+	meta.scroll_active = false
+	meta.custom_minimum_size = Vector2(520, 0)
+	meta.add_theme_font_size_override("normal_font_size", 16)
+	meta.text = "[color=#7fd0ff]%s[/color] #%d     [color=#7fd0ff]LV[/color] %d     [color=#7fd0ff]OVR[/color] %d     [color=#7fd0ff]%s[/color]%s" % [
+		String(finfo["pos"]), int(finfo["num"]), lvl_f, ovr(fid), "STARTER" if fe["slot"] != "" else "BACKUP",
+		("   ·   " + String(fe["slot"])) if fe["slot"] != "" else ""]
+	fv.add_child(meta)
+	# stat bars for the featured player
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 14)
+	for k in keys:
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 1)
+		var val := mate_stat(fid, String(k[0]))
+		sv.add_child(mk_label("%s  %d" % [String(k[2]).to_upper(), val], 11, Color(0.85, 0.88, 0.95), 3))
+		var pb := ui_bar(rating_col(val), 120, 6)
+		pb.max_value = 99
+		pb.value = val
+		sv.add_child(pb)
+		sh.add_child(sv)
+	fv.add_child(sh)
+	team_left.add_child(feat)
+
+	# ---- rows
+	var depth_n := 1
 	for ei in entries.size():
 		var e: Dictionary = entries[ei]
 		var pid: String = e["id"]
@@ -4920,78 +5160,57 @@ func refresh_team() -> void:
 		var starter: bool = e["slot"] != ""
 		var focused := ei == team_card
 		var marked := ei == team_mark
-		var pc := PanelContainer.new()
-		var bg := Color(0.07, 0.12, 0.22) if starter else Color(0.05, 0.06, 0.1)
-		var border := Color(0.3, 0.5, 0.8) if starter else Color(0.22, 0.24, 0.3)
-		var bw := 1
+		var row := PanelContainer.new()
+		var rsb := StyleBoxFlat.new()
+		rsb.bg_color = Color(0.62, 0.07, 0.09) if focused else (Color(0.07, 0.1, 0.18) if starter else Color(0.045, 0.055, 0.09))
 		if marked:
-			border = Color(0.3, 1.0, 1.0)
-			bw = 3
-		if focused:
-			bg = Color(0.12, 0.2, 0.38)
-			border = Color(1.0, 0.85, 0.3)
-			bw = 3
-		pc.add_theme_stylebox_override("panel", flat_box(bg, border, bw, 10, 8))
-		pc.custom_minimum_size = Vector2(640, 0)
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 14)
-		var rank_txt: String = e["slot"] if starter else ("%d%s" % [backup_n, ["ND", "RD", "TH", "TH", "TH"][mini(backup_n - 2, 4)]])
-		if not starter:
-			backup_n += 1
-		var rank := mk_label(rank_txt, 22, Color(1.0, 0.85, 0.3) if starter else Color(0.6, 0.62, 0.7), 5)
-		rank.custom_minimum_size = Vector2(62, 0)
-		rank.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		hb.add_child(rank)
-		var face := TextureRect.new()
-		face.texture = face_tex(pid)
-		face.custom_minimum_size = Vector2(64, 64)
-		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		hb.add_child(face)
-		var nv := VBoxContainer.new()
-		nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nv.alignment = BoxContainer.ALIGNMENT_CENTER
-		var nm := String(info["name"]) + ("  (YOU)" if pid == "you" else "")
-		nv.add_child(mk_label(nm, 20, Color.WHITE, 4))
-		var lvl: int = level if pid == "you" else mate_level(pid)
-		nv.add_child(mk_label("#%d   ·   %s   ·   Lv %d%s" % [int(info["num"]), info["pos"], lvl,
-			"   ·   STARTER" if starter else "   ·   BACKUP"], 14, Color(0.7, 0.75, 0.85), 2))
-		hb.add_child(nv)
+			rsb.border_color = Color(0.3, 1.0, 1.0)
+			rsb.set_border_width_all(2)
+		rsb.content_margin_top = 7
+		rsb.content_margin_bottom = 7
+		row.add_theme_stylebox_override("panel", rsb)
+		var rh := HBoxContainer.new()
+		rh.add_theme_constant_override("separation", 0)
+		row.add_child(rh)
+		var dim := Color(1, 1, 1) if (starter or focused) else Color(0.62, 0.65, 0.72)
+		var depth_txt := String(e["slot"]) if (starter and (g["slots"] as Array).size() > 1) else str(depth_n)
+		depth_n += 1
+		var dc := team_cell(depth_txt, float(TEAM_COLS[0][1]), 20, (GOLD_TXT if starter else Color(0.55, 0.58, 0.66)) if not focused else Color.WHITE, true, italic_font)
+		rh.add_child(dc)
+		var nm := String(info["name"])
+		var parts := nm.split(" ")
+		var short := (parts[0].left(1) + "." + parts[parts.size() - 1]) if parts.size() > 1 and pid != "you" else nm
+		var nl := team_cell(short + ("  (YOU)" if pid == "you" else ""), float(TEAM_COLS[1][1]), 19, Color.WHITE * dim, false, italic_font)
+		nl.clip_text = true
+		rh.add_child(nl)
+		rh.add_child(team_cell(String(info["pos"]), float(TEAM_COLS[2][1]), 17, Color.WHITE * dim, true, italic_font))
+		var lv: int = level if pid == "you" else mate_lvl(pid)
+		rh.add_child(team_cell(str(lv), float(TEAM_COLS[3][1]), 17, Color.WHITE * dim, true, italic_font))
 		var ov := ovr(pid)
-		var ovc := Color(0.4, 1.0, 0.5) if ov >= 80 else (Color(1.0, 0.85, 0.3) if ov >= 65 else Color(0.9, 0.9, 0.95))
-		var ob := VBoxContainer.new()
-		ob.alignment = BoxContainer.ALIGNMENT_CENTER
-		var ol := mk_label("OVR", 12, Color(0.6, 0.65, 0.75), 2)
-		ol.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ob.add_child(ol)
-		var on := mk_label(str(ov), 32, ovc, 6)
-		on.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ob.add_child(on)
-		ob.custom_minimum_size = Vector2(70, 0)
-		hb.add_child(ob)
-		pc.add_child(hb)
-		team_right.add_child(pc)
+		rh.add_child(team_cell(str(ov), float(TEAM_COLS[4][1]), 20, rating_col(ov) * dim if not focused else Color.WHITE, true, italic_font))
+		for k in keys:
+			var val := mate_stat(pid, String(k[0]))
+			rh.add_child(team_cell(str(val), TEAM_STAT_W, 18, rating_col(val) * dim if not focused else Color.WHITE, true, italic_font))
+		team_right.add_child(row)
 
-	# Details for the focused player
-	var fe: Dictionary = entries[team_card]
-	var fid: String = fe["id"]
-	var g2: Dictionary = DEPTH_GROUPS[team_group]
-	var t := "[color=#cfe6ff]%s[/color]\n" % slot_effect(g2["slots"][0])
+	# ---- footer info
+	var t := "[color=#cfe6ff]%s[/color]\n" % slot_effect(g["slots"][0])
 	if fid == "you":
 		t += "That's you. Level up by playing, training and practicing."
 	else:
-		var lv2 := mate_level(fid)
+		var lv2 := mate_lvl(fid)
 		if lv2 >= MAX_MATE_LEVEL:
-			t += "[color=#7dff7d]%s is maxed out.[/color]" % player_info(fid)["name"]
+			t += "[color=#7dff7d]%s is maxed out at level 99.[/color]" % finfo["name"]
 		else:
-			t += "[U] Upgrade %s to Lv %d for [color=#ffd84a]%d gold[/color]" % [player_info(fid)["name"], lv2 + 1, UPGRADE_COST * lv2]
+			t += "[U] Upgrade %s to Lv %d for [color=#ffd84a]%d gold[/color]  (you have %d)     Starters also gain levels every game." % [finfo["name"], lv2 + 1, mate_cost(lv2), gold]
 	if team_mark >= 0:
 		t += "\n[color=#5fe8ff]Picked %s. Choose who to swap with and press Enter (Enter again on him to cancel).[/color]" % player_info(entries[mini(team_mark, entries.size() - 1)]["id"])["name"]
 	if team_msg != "":
 		t += "\n[color=#ffd84a]%s[/color]" % team_msg
 	team_info.text = t
 	team_panel.reset_size()
+	var vp := get_viewport().get_visible_rect().size
+	team_panel.position = (vp - team_panel.size) * 0.5
 
 
 func team_select() -> void:
@@ -5031,8 +5250,8 @@ func team_upgrade() -> void:
 	if pid == "you":
 		team_msg = "Level yourself up by playing, training and practicing!"
 	else:
-		var lv := mate_level(pid)
-		var cost := UPGRADE_COST * lv
+		var lv := mate_lvl(pid)
+		var cost := mate_cost(lv)
 		if lv >= MAX_MATE_LEVEL:
 			team_msg = "Already maxed out."
 		elif gold < cost:
@@ -5263,26 +5482,7 @@ func check_recruits() -> void:
 
 
 func show_scout(extra: String) -> void:
-	var t := "SCOUT INES ORTEGA  —  Recruiting\n\n\"Ball out and the best players in the land will want to join you. Hit a goal, then come sign them.\"\n"
-	t += "How it works: each player wants to see you reach a career goal. When it's done he's READY, and signing him is free.\nHe joins your bench at his position: start him in the Depth Chart (M).\n"
-	for i in RECRUITS.size():
-		var q: Dictionary = RECRUITS[i]
-		var status := ""
-		if signed.has(q["id"]):
-			status = "SIGNED"
-		elif recruit_ready(q):
-			status = ">>> READY TO SIGN — press %d <<<" % (i + 1)
-		else:
-			status = "%d / %d" % [mini(recruit_progress(q), int(q["target"])), int(q["target"])]
-		t += "\n[%d]  %s  (%s, Lv %d)\n      %s   ·   %s" % [i + 1, q["name"], q["pos"], int(q["lv"]), q["goal"], status]
-	if extra != "":
-		t += "\n\n" + extra
-	t += "\n\n[1-6] Sign a ready recruit     [E] Leave"
-	dialog_label.text = t
-	dialog_label.show()
-	dialog_label.reset_size()
-	var vp := get_viewport().get_visible_rect().size
-	dialog_label.position = Vector2((vp.x - dialog_label.size.x) * 0.5, maxf(8.0, vp.y - dialog_label.size.y - 24.0))
+	show_scout_screen(extra)
 
 
 func sign_recruit(i: int) -> void:
@@ -5297,9 +5497,11 @@ func sign_recruit(i: int) -> void:
 		return
 	signed[q["id"]] = true
 	roster.append({"id": q["id"], "name": q["name"], "pos": q["pos"], "num": q["num"], "lv": q["lv"]})
-	mate_lv[q["id"]] = int(q["lv"])
+	mate_lv[q["id"]] = start_lv(int(q["lv"]))
 	anime_banner("SIGNED: %s!" % String(q["name"]).to_upper(), Color(1.0, 0.85, 0.2))
-	show_scout("%s joined your team! He's on the bench. Open the Depth Chart (M) to start him." % q["name"])
+	show_scout("%s is on your bench. Open the Depth Chart (M) to start him." % q["name"])
+	scout_stamp_anim(i)
+	update_scout_alert()
 
 
 
@@ -5967,7 +6169,7 @@ const SAVE_KEYS := ["stats", "level", "xp", "points", "gold", "mate_lv", "lineup
 	"game_wins", "in_camp", "tree_points", "perks", "league_players", "league_stats", "history", "season_champion",
 	"your_finish", "loot_items", "loot_counter", "trophies", "drill_best", "rival", "rival_team", "rival_w",
 	"rival_l", "ult", "awards_done_season", "interview_done", "games_played", "park_done",
-	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen"]
+	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen", "mate_scale"]
 
 var town_save_t := 0.0
 
@@ -6018,6 +6220,7 @@ func continue_career() -> void:
 	for k in sv:
 		if k in SAVE_KEYS:
 			set(k, sv[k])
+	convert_old_save(sv)
 	los_line.visible = true
 	center.hide()
 	anime_banner("WELCOME BACK", Color(1.0, 0.85, 0.2))
@@ -6025,6 +6228,18 @@ func continue_career() -> void:
 	go_to_town()
 	energy = e
 	update_hud()
+
+
+var mate_scale := 2   # 2 = teammate levels are on the 1-99 scale
+
+
+## Saves from before teammates went to 1-99 had levels 1-10: move them to the new scale.
+func convert_old_save(sv: Dictionary) -> void:
+	if int(sv.get("mate_scale", 1)) >= 2:
+		return
+	for id in mate_lv.keys():
+		mate_lv[id] = start_lv(int(mate_lv[id]))
+	mate_scale = 2
 
 
 func delete_save() -> void:
@@ -7200,6 +7415,7 @@ func on_town_arrive() -> void:
 	goku_pos = town_pos + Vector2(1.6, 1.4)
 	set_controls(controls_src + "   Pet Goku: F   Bonds: B")
 	town_tips()
+	update_scout_alert()
 	atmosphere_off()
 	set_town_lighting(true)
 	celebrate_t = 0.0
@@ -7386,8 +7602,8 @@ func resolve_event(i: int) -> void:
 		"beef1":
 			var ol: Array = ["ox", "moose", "tomas", "hammer", "tiny"]
 			var who: String = ol.pick_random()
-			mate_lv[who] = mini(mate_level(who) + 1, MAX_MATE_LEVEL)
-			r = "%s is so moved he trains all night. He's now level %d!" % [player_info(who)["name"], mate_level(who)]
+			mate_lv[who] = mini(mate_lvl(who) + 3, MAX_MATE_LEVEL)
+			r = "%s is so moved he trains all night. He's now level %d!" % [player_info(who)["name"], mate_lvl(who)]
 			refresh_tags()
 		"beef2":
 			r = "It blows over. Probably."
@@ -11105,6 +11321,7 @@ func play_now(lg: int = -1) -> void:
 		for key in sv:
 			if key in SAVE_KEYS:
 				set(key, sv[key])
+		convert_old_save(sv)
 	else:
 		start_career("RB")
 	if lg >= 0 and lg != league_idx:
@@ -11123,6 +11340,297 @@ func play_now(lg: int = -1) -> void:
 	anime_banner("PLAY NOW!", Color(1.0, 0.85, 0.2))
 	start_game()
 	update_hud()
+
+
+# ================================================================== SCOUTING REPORT (recruiting screen)
+
+var scout_root: Control
+var scout_sel := 0
+var scout_cards: Array = []   # SlantBox per recruit
+var scout_say: Label
+var scout_alert: Label3D
+
+
+func close_scout() -> void:
+	if scout_root:
+		scout_root.queue_free()
+	scout_root = null
+	scout_cards = []
+	state = "town"
+	dialog_label.hide()
+
+
+func scout_move(d: int) -> void:
+	var n := RECRUITS.size()
+	scout_sel = clampi(scout_sel + d, 0, n - 1)
+	show_scout_screen(scout_say.text if scout_say else "")
+
+
+## Who on your team this recruit would push for a starting job.
+func recruit_need(q: Dictionary) -> Array:   # [text, is_upgrade]
+	var pos := String(q["pos"])
+	var slots: Array = []
+	for g in DEPTH_GROUPS:
+		if String(g["pos"]) == pos:
+			slots = g["slots"]
+	if slots.is_empty():
+		return ["Adds depth at %s" % pos, false]
+	var worst_slot := ""
+	var worst_lv := 999
+	var worst_name := ""
+	for sl in slots:
+		var pid := String(lineup.get(sl, ""))
+		if pid == "":
+			continue
+		var lv := level if pid == "you" else mate_lvl(pid)
+		if lv < worst_lv:
+			worst_lv = lv
+			worst_slot = String(sl)
+			worst_name = String(player_info(pid)["name"])
+	if worst_slot != "" and start_lv(int(q["lv"])) > worst_lv:
+		return ["Upgrade over %s: %s (Lv %d)" % [worst_slot, worst_name, worst_lv], true]
+	return ["Backup at %s" % pos, false]
+
+
+func show_scout_screen(msg: String) -> void:
+	if scout_root:
+		scout_root.queue_free()
+	dialog_label.hide()
+	var vp := get_viewport().get_visible_rect().size
+	scout_root = Control.new()
+	scout_root.size = vp
+	ui_layer.add_child(scout_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.06, 0.9)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scout_root.add_child(dim)
+	var n_signed := 0
+	var n_ready := 0
+	for q in RECRUITS:
+		if signed.has(q["id"]):
+			n_signed += 1
+		elif recruit_ready(q):
+			n_ready += 1
+	# Header
+	var title := ui_label("SCOUTING REPORT", 52, GOLD_TXT, italic_font, 12)
+	title.position = Vector2(48, 26)
+	scout_root.add_child(title)
+	var sub := ui_label("HEARTHFIELD LEGENDS  ·  %d OF %d SIGNED" % [n_signed, RECRUITS.size()], 16, Color(0.6, 0.67, 0.85), italic_font, 4)
+	sub.position = Vector2(54, 92)
+	scout_root.add_child(sub)
+	# Scout on the left
+	var fr := slant(Color(0.12, 0.16, 0.35), Color(0.05, 0.07, 0.15), Vector2(230, 250), false, 18.0, GOLD, 3.0)
+	fr.position = Vector2(40, 140)
+	scout_root.add_child(fr)
+	var face := TextureRect.new()
+	face.texture = portrait_tex("scout")
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	face.size = Vector2(180, 180)
+	face.position = Vector2(25, 12)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fr.add_child(face)
+	var tab := slant(Color(0.85, 0.65, 0.25), Color(0.55, 0.35, 0.1), Vector2(230, 46), false, 12.0, Color(0, 0, 0, 0), 0.0)
+	tab.position = Vector2(0, 204)
+	fr.add_child(tab)
+	var tn := ui_label("INES ORTEGA", 20, Color(0.08, 0.05, 0.02), italic_font, 0)
+	tn.position = Vector2(22, 2)
+	tab.add_child(tn)
+	var ts := ui_label("SCOUT  ·  RECRUITING", 11, Color(0.15, 0.08, 0.02), null, 0)
+	ts.position = Vector2(24, 27)
+	tab.add_child(ts)
+	var bubble := PanelContainer.new()
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.97, 0.96, 0.92)
+	bsb.set_corner_radius_all(10)
+	bsb.set_content_margin_all(12)
+	bubble.add_theme_stylebox_override("panel", bsb)
+	bubble.position = Vector2(40, 404)
+	bubble.custom_minimum_size = Vector2(230, 0)
+	bubble.size = Vector2(230, 0)
+	scout_root.add_child(bubble)
+	scout_say = Label.new()
+	scout_say.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scout_say.custom_minimum_size = Vector2(206, 0)
+	scout_say.add_theme_font_size_override("font_size", 14)
+	scout_say.add_theme_color_override("font_color", Color(0.12, 0.12, 0.18))
+	if msg == "":
+		msg = "\"Hit the goal on a card and that player will want to join you. Signing is free.\"" if n_ready == 0 \
+			else "\"Somebody's ready to sign! Press Enter on the gold card.\""
+	scout_say.text = msg
+	bubble.add_child(scout_say)
+	# Recruit cards, 3 x 2
+	scout_cards = []
+	var gx := 300.0
+	var gw := vp.x - gx - 40.0
+	var cw := (gw - 2.0 * 16.0) / 3.0
+	var ch := 196.0
+	for i in RECRUITS.size():
+		var q: Dictionary = RECRUITS[i]
+		var is_signed := signed.has(q["id"])
+		var ready := recruit_ready(q)
+		var sel := i == scout_sel
+		var card := slant(Color(0.11, 0.15, 0.32, 0.97) if ready else Color(0.07, 0.1, 0.22, 0.97), Color(0.03, 0.05, 0.12, 0.97),
+			Vector2(cw, ch), false, 14.0, GOLD if ready else (Color(0.45, 0.85, 1.0) if sel else Color(0.25, 0.32, 0.55)), 3.0 if (ready or sel) else 1.5)
+		card.position = Vector2(gx + (i % 3) * (cw + 16.0), 140.0 + (i / 3) * (ch + 16.0))
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		card.clip_contents = true
+		if sel:
+			card.glow = 1.0
+		scout_root.add_child(card)
+		scout_cards.append(card)
+		var dimmed := not ready and not is_signed
+		var inner := Control.new()
+		inner.size = card.size
+		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.modulate.a = 0.62 if dimmed and not sel else 1.0
+		card.add_child(inner)
+		# position badge + key
+		var pb := ColorRect.new()
+		pb.color = Color(0.17, 0.23, 0.45)
+		pb.size = Vector2(40, 22)
+		pb.position = Vector2(22, 14)
+		pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_child(pb)
+		var pl := ui_label(String(q["pos"]), 13, Color(0.75, 0.83, 1.0), null, 0)
+		pl.size = Vector2(40, 22)
+		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		pl.position = pb.position
+		inner.add_child(pl)
+		var kl := ui_label(("[%d]" % (i + 1)) + ("  LOCKED" if dimmed else ""), 12, Color(0.55, 0.62, 0.8), null, 3)
+		kl.position = Vector2(72, 16)
+		inner.add_child(kl)
+		var nm := ui_label(String(q["name"]), 20, Color.WHITE, italic_font, 6)
+		nm.position = Vector2(20, 42)
+		nm.size = Vector2(cw - 36, 28)
+		nm.clip_text = true
+		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		inner.add_child(nm)
+		var stars := ""
+		for st in int(q["lv"]):
+			stars += "★"
+		var lv := ui_label("Lv %d  %s   #%d" % [start_lv(int(q["lv"])), stars, int(q["num"])], 13, GOLD_TXT, null, 3)
+		lv.position = Vector2(22, 72)
+		inner.add_child(lv)
+		var prog := mini(recruit_progress(q), int(q["target"]))
+		var gl := ui_label("%s   %d / %d" % [String(q["goal"]), prog, int(q["target"])], 12, Color(0.72, 0.77, 0.9), null, 3)
+		gl.position = Vector2(22, 98)
+		gl.size = Vector2(cw - 40, 34)
+		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		inner.add_child(gl)
+		var bar := ui_bar(GOLD if (ready or is_signed) else Color(0.32, 0.7, 1.0), cw - 48, 9)
+		bar.max_value = float(q["target"])
+		bar.value = float(prog)
+		bar.position = Vector2(22, 136)
+		inner.add_child(bar)
+		var need: Array = recruit_need(q)
+		var nd := ui_label("On your team" if is_signed else String(need[0]), 12,
+			Color(0.5, 0.9, 0.6) if (bool(need[1]) or is_signed) else Color(0.6, 0.66, 0.8), null, 3)
+		nd.position = Vector2(22, 156)
+		nd.size = Vector2(cw - 40, 20)
+		nd.clip_text = true
+		inner.add_child(nd)
+		if ready:
+			var rib := ColorRect.new()
+			rib.color = GOLD_TXT
+			rib.size = Vector2(170, 22)
+			rib.position = Vector2(cw - 96, 16)
+			rib.rotation = 0.6
+			rib.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(rib)
+			var rl := ui_label("READY TO SIGN", 11, Color(0.15, 0.08, 0.02), null, 0)
+			rl.size = Vector2(170, 22)
+			rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			rl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			rib.add_child(rl)
+			var pulse := card.create_tween().set_loops()
+			pulse.tween_property(card, "glow", 1.0, 0.5)
+			pulse.tween_property(card, "glow", 0.2, 0.5)
+			pulse.tween_callback(card.queue_redraw)
+		if is_signed:
+			card.add_child(make_stamp(card.size))
+		var idx := i
+		var on_click := func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				if scout_sel == idx:
+					sign_recruit(idx)
+				else:
+					scout_sel = idx
+					show_scout_screen(scout_say.text)
+		card.gui_input.connect(on_click)
+	# Footer
+	var foot := ui_label("ARROWS / MOUSE  browse     ENTER or 1-6  sign     E  leave", 15, Color(0.6, 0.66, 0.8), italic_font, 4)
+	foot.position = Vector2(gx, 140.0 + 2.0 * ch + 2.0 * 16.0 + 6.0)
+	scout_root.add_child(foot)
+	if n_ready > 0:
+		var rd := ui_label("%d READY TO SIGN" % n_ready, 15, GOLD_TXT, italic_font, 4)
+		rd.position = Vector2(vp.x - 240, 140.0 + 2.0 * ch + 2.0 * 16.0 + 6.0)
+		rd.size = Vector2(200, 24)
+		rd.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		scout_root.add_child(rd)
+
+
+## Red "SIGNED" stamp across a card.
+func make_stamp(sz: Vector2) -> Control:
+	var holder := Control.new()
+	holder.size = sz
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st := Label.new()
+	st.text = "SIGNED"
+	st.add_theme_font_size_override("font_size", 34)
+	st.add_theme_color_override("font_color", Color(0.9, 0.22, 0.2))
+	if italic_font:
+		st.add_theme_font_override("font", italic_font)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.05, 0.1, 0.55)
+	sb.border_color = Color(0.9, 0.22, 0.2)
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	st.add_theme_stylebox_override("normal", sb)
+	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(st)
+	st.reset_size()
+	st.pivot_offset = st.size * 0.5
+	st.position = (sz - st.size) * 0.5 + Vector2(0, 6)
+	st.rotation = -0.24
+	st.name = "Stamp"
+	return holder
+
+
+## The stamp slams down on a fresh signing.
+func scout_stamp_anim(i: int) -> void:
+	if i >= scout_cards.size():
+		return
+	var card: Control = scout_cards[i]
+	for c in card.get_children():
+		var stp := c.get_node_or_null("Stamp") as Label
+		if stp:
+			stp.scale = Vector2(2.6, 2.6)
+			stp.modulate.a = 0.0
+			var tw := create_tween()
+			tw.tween_property(stp, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+			tw.parallel().tween_property(stp, "modulate:a", 1.0, 0.1)
+	flash_rect.color = Color(1.0, 0.9, 0.6, 0.45)
+	cam_shake = 0.3
+	play_sfx("smack", 0.05, -4.0)
+	play_sfx("roar", 0.1, -14.0)
+
+
+## A red "!" over the Scout in town when someone is ready to sign.
+func update_scout_alert() -> void:
+	if scout_alert == null:
+		return
+	var any := false
+	for q in RECRUITS:
+		if recruit_ready(q):
+			any = true
+	scout_alert.visible = any
 
 
 # ================================================================== FIRST-TIME COACH TIPS (playtest onboarding)
@@ -13447,9 +13955,7 @@ func refresh_bond_npcs() -> void:
 		var data := {"id": id, "name": bc["name"], "pos": bc["title"], "num": -1, "spot": spots[id], "lines": bc["lines"]}
 		var tag := Label3D.new()
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		tag.font_size = 48
-		tag.pixel_size = 0.008
-		tag.outline_size = 10
+		small_tag(tag)
 		tag.position = Vector3((spots[id] as Vector2).x, 2.9, (spots[id] as Vector2).y)
 		town_root.add_child(tag)
 		town_mates.append({"data": data, "fig": fig, "tag": tag})
@@ -13606,7 +14112,7 @@ func coverage_skill() -> float:
 	var mates := 0.0
 	for slot in ["WR1", "WR2", "TE"]:
 		mates += float(mate_level(lineup[slot]))
-	mates = (mates / 3.0 - 1.0) / float(MAX_MATE_LEVEL - 1)
+	mates = (mates / 3.0 - 1.0) / 9.0
 	var style_bonus := 0.12 if opp_style() == "ballhawk" else (0.05 if opp_style() == "swarm" else 0.0)
 	return clampf(raw + 0.12 + style_bonus - 0.22 * qb - 0.15 * mates, 0.0, 1.0)
 

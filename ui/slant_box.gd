@@ -8,7 +8,10 @@ var border := Color(0.86, 0.68, 0.3)
 var border_w := 2.0
 var skew := 16.0
 var flip := false
-var glow := 0.0
+var glow := 0.0:
+	set(v):
+		glow = v
+		queue_redraw()
 
 func _draw() -> void:
 	var w := size.x
