@@ -73,7 +73,8 @@ const ROUTES = DataPlaybook.ROUTES   # data/playbook.gd
 const GEAR = DataSkills.GEAR   # data/skills.gd
 const RARITY_COLORS := {"Common": "#e8e8e8", "Rare": "#5fa8ff", "Epic": "#c77dff", "Legendary": "#ffa53a"}
 const MAX_ENERGY := 3
-const RECRUITS = DataRoster.RECRUITS   # data/roster.gd
+const RECRUITS = DataRoster.RECRUITS   # data/roster.gd  (old goal-based recruiting, no longer used)
+const FREE_AGENTS = DataRoster.FREE_AGENTS   # data/roster.gd
 const SCOUT_SPOT := Vector2(-6.0, -14.0)
 const STAT_COLORS := {"speed": Color(0.3, 0.9, 1.0), "power": Color(1.0, 0.5, 0.2), "break_tackle": Color(1.0, 0.3, 0.35),
 	"agility": Color(0.4, 1.0, 0.5), "arm": Color(1.0, 0.5, 0.2), "accuracy": Color(0.3, 0.9, 1.0),
@@ -84,10 +85,17 @@ const TEAMMATES = DataRoster.TEAMMATES   # data/roster.gd
 const BASE_ROSTER = DataRoster.BASE_ROSTER   # data/roster.gd
 const SLOTS := ["QB", "RB", "FB", "LT", "LG", "C", "RG", "RT", "WR1", "WR2", "TE"]
 const SLOT_POS := {"QB": "QB", "RB": "RB", "FB": "FB", "LT": "OL", "LG": "OL", "C": "OL", "RG": "OL",
-	"RT": "OL", "WR1": "WR", "WR2": "WR", "TE": "TE"}
+	"RT": "OL", "WR1": "WR", "WR2": "WR", "TE": "TE",
+	"LE": "DL", "DT": "DL", "NT": "DL", "RE": "DL", "WLB": "LB", "MLB": "LB", "SLB": "LB",
+	"CB1": "CB", "CB2": "CB", "FS": "S", "SS": "S"}
+const DEF_SLOTS := ["LE", "DT", "NT", "RE", "WLB", "MLB", "SLB", "CB1", "CB2", "FS", "SS"]
+const DEF_START := {"LE": "grizz", "DT": "tank", "NT": "mako", "RE": "rhino", "WLB": "wolf", "MLB": "sato", "SLB": "cash",
+	"CB1": "flash", "CB2": "lockdown", "FS": "ghost", "SS": "hawk"}
 const SLOT_NAMES := {"QB": "Quarterback", "RB": "Running Back", "FB": "Fullback", "LT": "Left Tackle",
 	"LG": "Left Guard", "C": "Center", "RG": "Right Guard", "RT": "Right Tackle", "WR1": "Wide Receiver 1",
-	"WR2": "Wide Receiver 2", "TE": "Tight End"}
+	"WR2": "Wide Receiver 2", "TE": "Tight End", "LE": "Left End", "DT": "Defensive Tackle", "NT": "Nose Tackle",
+	"RE": "Right End", "WLB": "Weak-side Linebacker", "MLB": "Middle Linebacker", "SLB": "Strong-side Linebacker",
+	"CB1": "Cornerback 1", "CB2": "Cornerback 2", "FS": "Free Safety", "SS": "Strong Safety"}
 
 const TOWN_ORIGIN := Vector3(60, -300, 26)   # far below the stadium, out of sight
 const GATE_SPOT := Vector2(0, -19)
@@ -1064,6 +1072,10 @@ func style_label(l: Label, size: int, panel: bool) -> void:
 # ================================================================== flow
 
 func start_game() -> void:
+	cutaway_lock = false
+	pending_clones = []
+	clone_plays = 0
+	clone_used_drive = -1
 	mana = MANA_MAX
 	blink_left = blink_charges()
 	ab_cd = {}
@@ -1139,6 +1151,16 @@ func show_menu() -> void:
 
 func start_career(p: String) -> void:
 	career_pos = p
+	roster = BASE_ROSTER.duplicate(true)
+	mate_lv = {"coach": 1}
+	for r in roster:
+		mate_lv[r["id"]] = start_lv(int(r["lv"]))
+	signed = {}
+	scouted = {}
+	drafted_ids = {}
+	scout_points = 0
+	draft_pending = false
+	draft_class = 0
 	tips_seen = {}
 	if p == "QB":
 		stats = {"arm": 1, "accuracy": 1, "mobility": 1, "vision": 1}
@@ -1261,6 +1283,7 @@ func setup_moment() -> void:
 	spawn_players()
 	apply_star()
 	apply_team_style()
+	star_move_snap()
 	after_spawn()
 
 	los_line.position = Vector3(los, 0.015, FIELD_W * 0.5)
@@ -1292,6 +1315,16 @@ func setup_moment() -> void:
 			intro = season_note + "\n\n" + intro
 	last_intro = intro + game_intro_extras()
 	show_center(last_intro)
+	if moment_idx == 0 and not in_camp and drill_kind == "" and not league_teams.is_empty():
+		cutaway_lock = true   # no snapping until the star has said his piece
+		var intro_cut := func() -> void:
+			star_cutaway(false, Callable(self, "after_star_intro"))
+		get_tree().create_timer(0.3).timeout.connect(intro_cut)
+	elif not pending_clones.is_empty():
+		cutaway_lock = true
+		var move_cut := func() -> void:
+			star_cutaway(true, Callable(self, "reveal_clones"))
+		get_tree().create_timer(0.3).timeout.connect(move_cut)
 	update_hud()
 	if playcall_active() and cur_look != "":
 		open_book()   # situation + play cards on one screen
@@ -1471,6 +1504,13 @@ func finish_game() -> void:
 		add_xp(40)
 	gold += earned_gold
 	t += mates_after_game(won)
+	if not exhibition:
+		scout_points = mini(scout_points + 1, 3)
+		if playoff_stage == "" and my_w() + my_l() >= GAMES_PER_SEASON and not draft_pending and draft_class != season:
+			draft_pending = true
+			draft_class = season
+			t += "DRAFT DAY! The regular season is over. Visit Scout Ortega to draft a prospect.\n"
+		t += "+1 scouting trip (visit Scout Ortega in town).\n"
 	t += post_game_extras(won)
 	best_game_yards = maxi(best_game_yards, game_yards)
 	check_recruits()
@@ -1621,19 +1661,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			close_stats()
 		return
 	if state == "scout":
-		if k >= KEY_1 and k <= KEY_6:
-			scout_sel = k - KEY_1
-			sign_recruit(k - KEY_1)
-		elif k == KEY_LEFT or k == KEY_A:
-			scout_move(-1)
+		if k == KEY_LEFT or k == KEY_A or k == KEY_Q:
+			scout_tab_move(-1)
 		elif k == KEY_RIGHT or k == KEY_D:
-			scout_move(1)
+			scout_tab_move(1)
 		elif k == KEY_UP or k == KEY_W:
-			scout_move(-3)
+			scout_move(-1)
 		elif k == KEY_DOWN or k == KEY_S:
-			scout_move(3)
+			scout_move(1)
 		elif k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
-			sign_recruit(scout_sel)
+			scout_act(scout_sel)
 		elif k == KEY_E or k == KEY_ESCAPE:
 			close_scout()
 		return
@@ -1682,6 +1719,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match state:
 		"pre_snap":
+			if cutaway_lock:
+				if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
+					skip_cutaway()
+				return
 			if snap_pending:
 				return
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
@@ -1760,7 +1801,7 @@ func _process(delta: float) -> void:
 		update_town(delta)
 	if state == "replay":
 		replay_process(delta)
-	if state == "town" or state == "dialog" or state == "scout":
+	if state == "town" or state == "dialog" or state == "scout" or state == "bonds":
 		update_town(delta)
 	else:
 		sync_figures(delta)
@@ -1810,7 +1851,7 @@ func update_camera(delta: float, snap_now: bool) -> void:
 	elif (state == "pre_snap" or pass_state == "qb_pocket" or pass_state == "qb_air") and career_pos == "QB" and cam_mode == 0:
 		want_pos = p3 + Vector3(-12.0, 9.5, 0.0)
 		want_look = p3 + Vector3(12.0, 0.0, 0.0)
-	elif state in ["town", "dialog", "scout", "event", "notice", "drillmenu", "story"] or (state in ["shop", "tree", "team", "build", "stats"] and not figures_root.visible):
+	elif state in ["town", "dialog", "scout", "bonds", "event", "notice", "drillmenu", "story"] or (state in ["shop", "tree", "team", "build", "stats"] and not figures_root.visible):
 		var tp := TOWN_ORIGIN + Vector3(town_pos.x, 0.0, town_pos.y)
 		want_pos = tp + Vector3(0.0, 7.0, 9.5)
 		want_look = tp + Vector3(0.0, 1.2, 0.0)
@@ -2590,42 +2631,58 @@ func spawn_players() -> void:
 		(lb["fig"]["root"] as Node3D).rotation.y = PI
 		sync_figures(0.0)
 		return
-	# 7 ON 7: your 3 linemen, QB, you and 2 receivers
-	#   vs  3 linemen, 1 linebacker, 2 corners and a deep safety
-	var numbers := [90, 94, 97, 52, 24, 21, 33]
-	var n := 0
+	# 11 ON 11: your 5 linemen, FB, TE, 2 WRs, QB and you
+	#   vs  4 linemen, 3 linebackers, 2 corners and 2 safeties
+	var nums := [90, 94, 97, 99, 52, 55, 58, 24, 21, 33, 29]
 	# Your line wins early and loses late: stronger defenses shed blocks faster
 	var hold_base := clampf(3.0 - d * 0.015, 1.4, 3.0)
-	var line_ids := [lineup["LG"], lineup["C"], lineup["RG"]]
-	var li := 0
-	for off in [-2.6, 0.0, 2.6]:
-		var dl := make_def("DL", Vector2(los + 1.0, mid + off), 5.6 + d * 0.022, d, oc, helm, numbers[n])
-		n += 1
+	var dls := []
+	var di := 0
+	for off in [-3.9, -1.3, 1.3, 3.9]:
+		var dl := make_def("DL", Vector2(los + 1.0, mid + off), 5.6 + d * 0.022, d, oc, helm, nums[di])
+		di += 1
 		defenders.append(dl)
-		var lid: String = line_ids[li]
+		dls.append(dl)
+	# Linebackers: Will (weak side), Mike (middle), Sam (strong side)
+	var free_side := 1.0 if randf() < 0.5 else -1.0
+	var lb_mike := make_def("LB", Vector2(los + 4.8, mid + free_side * randf_range(0.0, 1.5)), 6.2 + d * 0.026, d, oc, helm, nums[5])
+	var lb_will := make_def("LB", Vector2(los + 4.5, mid + free_side * 4.5), 6.2 + d * 0.026, d, oc, helm, nums[4])
+	var lb_sam := make_def("LB", Vector2(los + 4.5, mid - free_side * 4.5), 6.2 + d * 0.026, d, oc, helm, nums[6])
+	for x in [lb_mike, lb_will, lb_sam]:
+		defenders.append(x)
+	# Offensive line: tackles and guards take the 4 rushers, the center climbs to the Mike
+	var line_slots := ["LT", "LG", "C", "RG", "RT"]
+	var line_offs := [-5.2, -2.6, 0.0, 2.6, 5.2]
+	var dl_for := {"LT": 0, "LG": 1, "RG": 2, "RT": 3}
+	for i in 5:
+		var slot: String = line_slots[i]
+		var lid: String = lineup[slot]
 		var lv := mate_level(lid)
-		var ol := {"pos": Vector2(los - 0.3, mid + off), "fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(lid)["num"])),
+		var ofig := make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(lid)["num"]))
+		if slot == "C":
+			linemen.append({"pos": Vector2(los - 0.3, mid), "def": lb_mike, "fig": ofig,
+				"lead": true, "engaged": false, "vel": Vector2.ZERO, "hold": 0.9 + lv * 0.15})
+			continue
+		var ol := {"pos": Vector2(los - 0.3, mid + float(line_offs[i])), "fig": ofig,
 			"vel": Vector2.ZERO, "face": Vector2(1, 0), "state": "locked"}
-		li += 1
 		# Upgraded linemen hold longer and give up less ground
-		lock_block(ol, dl, randf_range(hold_base - 0.6, hold_base + 0.6) + (lv - 1) * 0.25)
+		lock_block(ol, dls[int(dl_for[slot])], randf_range(hold_base - 0.6, hold_base + 0.6) + (lv - 1) * 0.25)
 		ol["give"] = float(ol["give"]) * maxf(1.0 - (lv - 1) * 0.07, 0.3)
 		linemen.append(ol)
-	# 8 ON 8: two linebackers. Your tight end takes one; the other is free (with the safety)
-	var free_side := 1.0 if randf() < 0.5 else -1.0
-	defenders.append(make_def("LB", Vector2(los + 5.0, mid + free_side * randf_range(1.0, 3.0)), 6.2 + d * 0.026, d, oc, helm, numbers[n]))
-	n += 1
-	var lb_te := make_def("LB", Vector2(los + 4.5, mid - free_side * 4.5), 6.2 + d * 0.026, d, oc, helm, 54)
-	defenders.append(lb_te)
+	# Fullback leads through the hole onto the Will, tight end seals the Sam
+	var fb_id: String = lineup["FB"]
+	linemen.append({"pos": Vector2(los - 3.0, mid), "def": lb_will,
+		"fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(fb_id)["num"]), null, 0.88, 0.96),
+		"lead": true, "engaged": false, "vel": Vector2.ZERO, "hold": 0.8 + mate_level(fb_id) * 0.15})
 	var te_id: String = lineup["TE"]
-	linemen.append({"pos": Vector2(los - 0.5, mid - free_side * 5.0), "def": lb_te,
+	linemen.append({"pos": Vector2(los - 0.5, mid - free_side * 7.0), "def": lb_sam,
 		"fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(te_id)["num"]), null, 0.9, 0.98),
 		"lead": true, "engaged": false, "vel": Vector2.ZERO, "hold": 0.8 + mate_level(te_id) * 0.15})
+	# Secondary: corners out wide, a strong safety in the box and a free safety deep
 	for off in [-14.0, 14.0]:
-		defenders.append(make_def("CB", Vector2(los + 6.0, mid + off), 6.9 + d * 0.03, d, oc, helm, numbers[n]))
-		n += 1
-	defenders.append(make_def("S", Vector2(los + 13.0, mid), 6.8 + d * 0.03, d, oc, helm, numbers[n]))
-	n += 1
+		defenders.append(make_def("CB", Vector2(los + 6.0, mid + off), 6.9 + d * 0.03, d, oc, helm, nums[7 + (0 if off < 0 else 1)]))
+	defenders.append(make_def("S", Vector2(los + 9.0, mid - free_side * 3.0), 6.7 + d * 0.03, d, oc, helm, nums[9]))
+	defenders.append(make_def("S", Vector2(los + 15.0, mid), 6.8 + d * 0.03, d, oc, helm, nums[10]))
 	# Your receivers go block the corners
 	var cbs := defenders.filter(func(x): return x["role"] == "CB")
 	var wr_slots := ["WR1", "WR2"]
@@ -2867,6 +2924,8 @@ func init_lineup() -> void:
 	lineup = {"QB": "you" if career_pos == "QB" else "ace", "RB": "you" if career_pos == "RB" else "rocket",
 		"FB": "duke", "LT": "ox", "LG": "moose", "C": "tomas", "RG": "hammer", "RT": "tiny",
 		"WR1": "jet", "WR2": "slim", "TE": "brick"}
+	for sl in DEF_SLOTS:
+		lineup[sl] = DEF_START[sl]
 
 
 # ================================================================== team management
@@ -2980,7 +3039,34 @@ const POS_STATS := {
 	"WR": [["speed", "SPD", "Speed"], ["hands", "HND", "Hands"], ["route", "RTE", "Route Running"], ["release", "REL", "Release"]],
 	"TE": [["hands", "HND", "Hands"], ["run_block", "RBK", "Run Block"], ["strength", "STR", "Strength"], ["route", "RTE", "Route Running"]],
 	"OL": [["pass_block", "PBK", "Pass Block"], ["run_block", "RBK", "Run Block"], ["strength", "STR", "Strength"], ["awareness", "AWR", "Awareness"]],
+	"DL": [["pass_rush", "PRS", "Pass Rush"], ["run_stop", "RST", "Run Stop"], ["strength", "STR", "Strength"], ["pursuit", "PUR", "Pursuit"]],
+	"LB": [["tackle", "TAK", "Tackling"], ["pursuit", "PUR", "Pursuit"], ["coverage", "COV", "Coverage"], ["speed", "SPD", "Speed"]],
+	"CB": [["man_cov", "MCV", "Man Coverage"], ["zone_cov", "ZCV", "Zone Coverage"], ["speed", "SPD", "Speed"], ["ball_skill", "BSK", "Ball Skills"]],
+	"S": [["zone_cov", "ZCV", "Zone Coverage"], ["tackle", "TAK", "Tackling"], ["speed", "SPD", "Speed"], ["hit_power", "HIT", "Hit Power"]],
 }
+
+
+## Your defense, 1 (weak) to 10 (elite): plays the other team's drives.
+func team_defense() -> float:
+	var tot := 0.0
+	for sl in DEF_SLOTS:
+		tot += float(mate_level(String(lineup.get(sl, ""))))
+	return tot / float(DEF_SLOTS.size())
+
+
+## Old saves and new careers: make sure every defender and defensive slot exists.
+func ensure_roster() -> void:
+	var have := {}
+	for r in roster:
+		have[r["id"]] = true
+	for r in BASE_ROSTER:
+		if not have.has(r["id"]):
+			roster.append((r as Dictionary).duplicate())
+			if not mate_lv.has(r["id"]):
+				mate_lv[r["id"]] = start_lv(int(r["lv"]))
+	for sl in DEF_SLOTS:
+		if String(lineup.get(sl, "")) == "":
+			lineup[sl] = DEF_START[sl]
 
 
 func pos_stats(pos: String) -> Array:
@@ -3394,7 +3480,9 @@ func spot_prompt(sp: Dictionary) -> String:
 			return "[E] Run practice drills  (1 energy → +60 XP and +10%% stats next game)   ·   Energy %d/%d" % [energy, MAX_ENERGY]
 		"scout":
 			var n_ready := ready_recruits()
-			return "[E] Talk to Scout Ortega about recruits" + ("   ·   %d READY TO SIGN!" % n_ready if n_ready > 0 else "")
+			return "[E] Free agency and scouting with Ines Ortega" + ("   ·   DRAFT DAY!" if draft_pending else "") \
+				+ ("   ·   %d scouting trip%s" % [scout_points, "" if scout_points == 1 else "s"] if scout_points > 0 else "") \
+				+ ("   ·   %d free agent%s ready to sign!" % [n_ready, "" if n_ready == 1 else "s"] if n_ready > 0 else "")
 		"work":
 			return "[E] Work a shift at the Golden Mug  (1 energy → +%d gold)   ·   Energy %d/%d" % [work_pay(), energy, MAX_ENERGY]
 	return feature_prompt(sp)
@@ -3564,38 +3652,53 @@ func spawn_qb_play(mid: float, d: float, oc: Color, helm: Color) -> void:
 		cb["delay"] = 0.5
 		defenders.append(cb)
 	else:
-		# Pass rush: 3 linemen, each picked up by one of your 3 linemen
-		var line_ids := [lineup["LG"], lineup["C"], lineup["RG"]]
+		# Pass rush: 4 linemen on your tackles and guards; the center picks up a blitzing Mike
 		var hold_base := lerpf(3.1, 1.9, cov_skill)   # weak leagues give you all day, great ones don't
+		var line_slots := ["LT", "LG", "C", "RG", "RT"]
+		var line_offs := [-5.2, -2.6, 0.0, 2.6, 5.2]
+		var dl_offs := {"LT": -3.9, "LG": -1.3, "RG": 1.3, "RT": 3.9}
 		var n := 0
-		for off in [-2.6, 0.0, 2.6]:
-			var dl := make_def("DL", Vector2(los + 1.0, mid + off), 5.6 + d * 0.022, d, oc, helm, nums[n])
-			defenders.append(dl)
-			var lid: String = line_ids[n]
+		var mike := make_def("LB", Vector2(los + 4.5, mid + 0.5), 6.2 + d * 0.026, d, oc, helm, 55)
+		mike["delay"] = 0.6   # he reads, then blitzes up the middle
+		for i in 5:
+			var slot: String = line_slots[i]
+			var lid: String = lineup[slot]
 			var lv := mate_level(lid)
-			var ol := {"pos": Vector2(los - 0.3, mid + off), "fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(lid)["num"])),
+			var ol := {"pos": Vector2(los - 0.3, mid + float(line_offs[i])), "fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(lid)["num"])),
 				"vel": Vector2.ZERO, "face": Vector2(1, 0), "state": "locked"}
-			lock_block(ol, dl, randf_range(hold_base - 0.4, hold_base + 0.6) + (lv - 1) * 0.25)
+			var target: Dictionary = mike
+			if dl_offs.has(slot):
+				target = make_def("DL", Vector2(los + 1.0, mid + float(dl_offs[slot])), 5.6 + d * 0.022, d, oc, helm, nums[n])
+				n += 1
+				defenders.append(target)
+			lock_block(ol, target, randf_range(hold_base - 0.4, hold_base + 0.6) + (lv - 1) * 0.25)
 			ol["give"] = float(ol["give"]) * maxf(1.0 - (lv - 1) * 0.07, 0.3)
 			linemen.append(ol)
-			n += 1
-		# Coverage: corners on the wideouts, the linebacker on your back, a safety over the top
+		defenders.append(mike)
+		# Fullback stays in to block
+		var fb_id: String = lineup["FB"]
+		linemen.append({"pos": Vector2(los - 3.2, mid - 1.5), "fig": make_lineman(HOME_JERSEY, HOME_HELMET, int(player_info(fb_id)["num"]), null, 0.88, 0.96),
+			"vel": Vector2.ZERO, "face": Vector2(1, 0), "state": "seek"})   # picks up whoever comes free
+		# Coverage: corners on the wideouts, linebackers on your back and tight end, two safeties over the top
 		var cb1 := make_def("CB", Vector2(los + 6.0, mid - 14.0), 6.8 + d * 0.03, d, oc, helm, 24)
 		cb1["cover"] = receivers[0]
 		cb1["cushion"] = 1.5
 		var cb2 := make_def("CB", Vector2(los + 6.0, mid + 14.0), 6.8 + d * 0.03, d, oc, helm, 21)
 		cb2["cover"] = receivers[1]
 		cb2["cushion"] = 1.5
-		var lb1 := make_def("LB", Vector2(los + 5.0, mid + 2.0), 6.2 + d * 0.026, d, oc, helm, 52)
+		var lb1 := make_def("LB", Vector2(los + 5.0, mid + 3.0), 6.2 + d * 0.026, d, oc, helm, 52)
 		lb1["cover"] = receivers[2]
 		lb1["cushion"] = 1.0
-		var s1 := make_def("S", Vector2(los + 14.0, mid), 6.8 + d * 0.03, d, oc, helm, 33)
-		s1["cover"] = receivers[randi() % 2]
+		var s1 := make_def("S", Vector2(los + 14.0, mid - 7.0), 6.8 + d * 0.03, d, oc, helm, 33)
+		s1["cover"] = receivers[0]
 		s1["cushion"] = 6.0
-		for x in [cb1, cb2, lb1, s1]:
+		var s2 := make_def("S", Vector2(los + 14.0, mid + 7.0), 6.8 + d * 0.03, d, oc, helm, 29)
+		s2["cover"] = receivers[1]
+		s2["cushion"] = 6.5
+		for x in [cb1, cb2, lb1, s1, s2]:
 			defenders.append(x)
 		if receivers.size() >= 4:
-			var lb2 := make_def("LB", Vector2(los + 4.5, mid - 4.0), 6.2 + d * 0.026, d, oc, helm, 54)
+			var lb2 := make_def("LB", Vector2(los + 4.5, mid - 4.0), 6.2 + d * 0.026, d, oc, helm, 58)
 			lb2["cover"] = receivers[3]
 			lb2["cushion"] = 1.0
 			defenders.append(lb2)
@@ -5018,6 +5121,8 @@ func slot_effect(slot: String) -> String:
 			return "Receivers: higher OVR = sharper routes, surer hands and better running after the catch."
 		"RB":
 			return "Halfback: catches checkdowns and runs after the catch (QB career)."
+		"DL", "LB", "CB", "S":
+			return "Defense: plays the other team's drives. A higher team defense means fewer points allowed, plus sacks and picks."
 	return ""
 
 
@@ -5462,23 +5567,54 @@ func recruit_progress(q: Dictionary) -> int:
 	return 0
 
 
+## Josh's career total for a stat (from the game box scores).
+func hero_total(key: String) -> int:
+	var d: Dictionary = career_stats.get("you", {})
+	return int(d.get(key, 0))
+
+
+## How far you are toward a free agent's achievement.
+func fa_progress(q: Dictionary) -> int:
+	match String(q.get("type", "")):
+		"yds":
+			return hero_total("pass_yds") + hero_total("rush_yds")
+		"tds":
+			return maxi(hero_total("pass_td") + hero_total("rush_td"), career_tds)
+		"wins":
+			return game_wins
+		"level":
+			return level
+		"broken":
+			return career_broken
+		"best_game":
+			return best_game_yards
+	return 0
+
+
+func fa_goal_text(q: Dictionary) -> String:
+	var g := String(q.get("goal", ""))
+	if String(q.get("type", "")) in ["yds", "best_game"]:
+		g = g.replace("Gain ", "Throw or run for " if career_pos == "QB" else "Run for ")
+	return g
+
+
 func recruit_ready(q: Dictionary) -> bool:
-	return not signed.has(q["id"]) and recruit_progress(q) >= int(q["target"])
+	return not signed.has(q["id"]) and fa_progress(q) >= int(q.get("target", 1))
 
 
 func ready_recruits() -> int:
 	var n := 0
-	for q in RECRUITS:
+	for q in FREE_AGENTS:
 		if recruit_ready(q):
 			n += 1
 	return n
 
 
 func check_recruits() -> void:
-	for q in RECRUITS:
+	for q in FREE_AGENTS:
 		if recruit_ready(q) and not recruit_announced.has(q["id"]):
 			recruit_announced[q["id"]] = true
-			anime_banner("RECRUIT READY: %s" % String(q["name"]).to_upper(), Color(1.0, 0.6, 0.4))
+			anime_banner("GOAL HIT! %s WANTS TO SIGN" % String(q["name"]).to_upper(), Color(1.0, 0.85, 0.3))
 
 
 func show_scout(extra: String) -> void:
@@ -5486,23 +5622,7 @@ func show_scout(extra: String) -> void:
 
 
 func sign_recruit(i: int) -> void:
-	if i < 0 or i >= RECRUITS.size():
-		return
-	var q: Dictionary = RECRUITS[i]
-	if signed.has(q["id"]):
-		show_scout("%s is already on your team." % q["name"])
-		return
-	if not recruit_ready(q):
-		show_scout("Not yet. %s wants to see you: %s." % [q["name"], String(q["goal"]).to_lower()])
-		return
-	signed[q["id"]] = true
-	roster.append({"id": q["id"], "name": q["name"], "pos": q["pos"], "num": q["num"], "lv": q["lv"]})
-	mate_lv[q["id"]] = start_lv(int(q["lv"]))
-	anime_banner("SIGNED: %s!" % String(q["name"]).to_upper(), Color(1.0, 0.85, 0.2))
-	show_scout("%s is on your bench. Open the Depth Chart (M) to start him." % q["name"])
-	scout_stamp_anim(i)
-	update_scout_alert()
-
+	scout_act(i)
 
 
 # ================================================================== simulated game + stats
@@ -5860,6 +5980,288 @@ func week_summary(_won: bool) -> String:
 	return playoff_note + "\n"
 
 
+# ================================================================== STAR CUTAWAYS + STAR MOVES
+
+const STAR_MOVES := {
+	"clone": {"name": "CLONE", "desc": "For 3 plays, two copies of him join the defense."},
+}
+var clone_plays := 0          # plays left with clones on the field
+var clone_used_drive := -1
+
+
+## The opponent star's special move ("" = none). Example: the team you play in week 3 has CLONE.
+func opp_star_move() -> String:
+	if in_camp or league_teams.is_empty() or playoff_stage != "" or schedule.size() < 3:
+		return ""
+	return "clone" if opp_team_idx == my_opponent(2) else ""
+
+
+## Called every snap after the star is placed: trigger the move, and put the clones on the field.
+func star_move_snap() -> void:
+	pending_clones = []
+	if opp_star_move() != "clone" or defenders.is_empty():
+		return
+	var fresh := false
+	if clone_plays <= 0 and drive_play == 0 and clone_used_drive != drive_num:
+		clone_plays = 3
+		clone_used_drive = drive_num
+		fresh = true
+	if clone_plays > 0:
+		spawn_clones(fresh)
+		clone_plays -= 1
+
+
+var cutaway_lock := false
+var cutaway_skip: Callable = Callable()
+var pending_clones: Array = []   # clones waiting for the cutaway to reveal them
+
+
+## After the pre-game star intro: if he's about to use his move, show that next.
+func after_star_intro() -> void:
+	if not pending_clones.is_empty():
+		star_cutaway(true, Callable(self, "reveal_clones"))
+	else:
+		cutaway_lock = false
+
+
+func skip_cutaway() -> void:
+	if cutaway_skip.is_valid():
+		var cb := cutaway_skip
+		cutaway_skip = Callable()
+		cb.call()
+
+
+## The clones split off the star and run to their spots.
+func reveal_clones() -> void:
+	cutaway_lock = false
+	if pending_clones.is_empty():
+		return
+	var star: Dictionary = {}
+	for d in defenders:
+		if d.get("star", false):
+			star = d
+	var from: Vector2 = star["pos"] if not star.is_empty() else (pending_clones[0] as Dictionary)["pos"]
+	for c in pending_clones:
+		var cd: Dictionary = c
+		var to: Vector2 = cd["pos"]
+		cd["pos"] = from
+		((cd["fig"] as Dictionary)["root"] as Node3D).visible = true
+		var mv := func(t: float) -> void:
+			cd["pos"] = from.lerp(to, t)
+		var tw := create_tween()
+		tw.tween_method(mv, 0.0, 1.0, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	dust(from, 16, 1.6)
+	flash_rect.color = Color(0.8, 0.5, 1.0, 0.45)
+	cam_shake = 0.3
+	pending_clones = []
+
+
+func spawn_clones(fresh: bool = false) -> void:
+	var star: Dictionary = {}
+	for d in defenders:
+		if d.get("star", false):
+			star = d
+	if star.is_empty():
+		return
+	var team: Dictionary = league_teams[opp_team_idx]
+	var sp: Vector2 = star["pos"]
+	var mid := FIELD_W * 0.5
+	var spots := [Vector2(los + 5.5, clampf(sp.y - 5.0, 3.0, FIELD_W - 3.0)), Vector2(los + 5.5, clampf(sp.y + 5.0, 3.0, FIELD_W - 3.0))]
+	if absf(sp.y - mid) > 8.0:
+		spots = [Vector2(los + 4.5, mid - 2.5), Vector2(los + 4.5, mid + 2.5)]
+	for k in 2:
+		var c := make_def(String(star["role"]), spots[k], float(star["spd"]), opp_rating(), opp_color(), opp_color().darkened(0.45), int(team["star_num"]))
+		c["tackle"] = float(star["tackle"])
+		c["read"] = float(star["read"])
+		c["clone"] = true
+		c["delay"] = randf_range(0.1, 0.3)
+		var root: Node3D = (c["fig"] as Dictionary)["root"]
+		root.scale = Vector3.ONE * 1.15
+		root.rotation.y = PI
+		var tag := Label3D.new()
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.text = "CLONE"
+		small_tag(tag)
+		tag.modulate = Color(0.8, 0.45, 1.0)
+		tag.position = Vector3(0, 2.75, 0)
+		root.add_child(tag)
+		var rm := StandardMaterial3D.new()
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rm.albedo_color = Color(0.7, 0.35, 1.0)
+		var tor := TorusMesh.new()
+		tor.inner_radius = 0.75
+		tor.outer_radius = 0.95
+		var ring := add_mesh(root, tor, rm, Vector3(0, 0.04, 0))
+		ring.scale = Vector3(1, 0.12, 1)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		defenders.append(c)
+		if fresh:
+			root.visible = false   # revealed by the cutaway
+			pending_clones.append(c)
+		else:
+			dust(spots[k], 8, 1.2)
+	popup(sp, "CLONES! (%d more play%s)" % [clone_plays - 1, "" if clone_plays - 1 == 1 else "s"] if clone_plays > 1 else "CLONES! (last play)", Color(0.85, 0.5, 1.0), 3.2)
+
+
+## Anime cutaway for the other team's star: before kickoff (intro) or when he uses his move.
+const STAR_TAUNTS := [
+	"Hearthfield? I've seen scarier teams at a bake sale. I'm gonna run through your whole line.",
+	"Tell your quarterback to say goodbye to his ribs. Tonight he's mine.",
+	"Disgraced star, washed-up team. I'll have you crying before halftime.",
+	"Every snap, I'm coming. You won't get one clean play off. Not one.",
+	"Your blockers are made of paper. I'm gonna fold them in half.",
+	"I've read your playbook. All of it. Nothing in there can stop me.",
+	"You came back from a ban for THIS? I'm about to end your comeback in one hit.",
+	"The Legends? Ha. After tonight they'll call you the Leftovers.",
+]
+const STAR_MOVE_LINES := {
+	"clone": "Why stop at one of me? Let's make it THREE.",
+}
+
+
+func star_cutaway(is_move: bool, after: Callable = Callable()) -> void:
+	if league_teams.is_empty():
+		if after.is_valid():
+			after.call()
+		return
+	var team: Dictionary = league_teams[opp_team_idx]
+	var mv := opp_star_move()
+	for c in cutin.get_children():
+		c.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	cutin.size = vp
+	cutin.modulate.a = 1.0
+	var oc: Color = team["color"]
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.05, 0.6)
+	dim.size = vp
+	cutin.add_child(dim)
+	var band := ColorRect.new()
+	band.color = oc.darkened(0.55)
+	band.size = Vector2(vp.x * 1.5, vp.y * 0.42)
+	band.position = Vector2(-vp.x * 0.25, vp.y * 0.3)
+	band.rotation = -0.08
+	cutin.add_child(band)
+	var strip := ColorRect.new()
+	strip.color = Color(0.7, 0.35, 1.0) if is_move else oc.lightened(0.25)
+	strip.size = Vector2(vp.x * 1.5, 10)
+	strip.position = Vector2(0, 0)
+	band.add_child(strip)
+	var strip2 := strip.duplicate() as ColorRect
+	strip2.position = Vector2(0, vp.y * 0.42 - 10)
+	band.add_child(strip2)
+	var face := TextureRect.new()
+	face.texture = face_tex("star_" + String(team["star"]))
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var fs := vp.y * 0.36
+	face.size = Vector2(fs, fs)
+	face.position = Vector2(vp.x * 0.14, vp.y * 0.33)
+	cutin.add_child(face)
+	var tag := slant(Color(0.2, 0.12, 0.02, 0.95), Color(0.05, 0.03, 0.0, 0.95), Vector2(380, 44), false, 14.0, GOLD, 3.0)
+	tag.position = Vector2(vp.x * 0.42, vp.y * 0.33)
+	tag.rotation = -0.08
+	cutin.add_child(tag)
+	var tl := ui_label(("SPECIAL MOVE  ›››" if is_move else "STAR PLAYER  ·  " + String(team["name"]).to_upper()), 20, GOLD_TXT, italic_font, 6)
+	tl.position = Vector2(20, 8)
+	tag.add_child(tl)
+	var big_txt := String(STAR_MOVES[mv]["name"]) + "!" if (is_move and mv != "") else String(team["star"]).to_upper()
+	var big := ui_label(big_txt, 84 if is_move else 64, Color(0.85, 0.55, 1.0) if is_move else Color(0.96, 0.97, 1.0), italic_font, 18)
+	big.add_theme_color_override("font_outline_color", Color(0.1, 0.03, 0.2))
+	big.position = Vector2(vp.x * 0.42, vp.y * 0.41)
+	big.rotation = -0.08
+	cutin.add_child(big)
+	var sub_txt := ""
+	if is_move:
+		sub_txt = "%s  ·  %s" % [String(team["star"]), String(STAR_MOVES[mv]["desc"])]
+	else:
+		sub_txt = "#%d  ·  %s" % [int(team["star_num"]), String(team["star_role"])]
+		if mv != "":
+			sub_txt += "     SPECIAL MOVE: %s  —  %s" % [String(STAR_MOVES[mv]["name"]), String(STAR_MOVES[mv]["desc"])]
+	var sub := ui_label(sub_txt, 20, Color(0.92, 0.94, 1.0), italic_font, 6)
+	sub.position = Vector2(vp.x * 0.43, vp.y * 0.56)
+	sub.rotation = -0.08
+	cutin.add_child(sub)
+	# His trash talk, in a speech bubble
+	var line := String(STAR_MOVE_LINES.get(mv, "")) if is_move else String(STAR_TAUNTS[absi(hash(String(team["star"]))) % STAR_TAUNTS.size()])
+	var bubble := PanelContainer.new()
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.98, 0.97, 0.93)
+	bsb.border_color = Color(0.7, 0.35, 1.0) if is_move else oc.lightened(0.2)
+	bsb.set_border_width_all(3)
+	bsb.set_corner_radius_all(12)
+	bsb.set_content_margin_all(14)
+	bubble.add_theme_stylebox_override("panel", bsb)
+	var bl := Label.new()
+	bl.text = "\"%s\"" % line
+	bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bl.custom_minimum_size = Vector2(minf(560.0, vp.x * 0.42), 0)
+	bl.add_theme_font_size_override("font_size", 20)
+	bl.add_theme_color_override("font_color", Color(0.1, 0.08, 0.14))
+	if italic_font:
+		bl.add_theme_font_override("font", italic_font)
+	bubble.add_child(bl)
+	bubble.position = Vector2(vp.x * 0.42, vp.y * 0.66)
+	cutin.add_child(bubble)
+	# The clone move: two copies peel off him on the cutaway
+	var copies: Array = []
+	if is_move and mv == "clone":
+		for side in [-1.0, 1.0]:
+			var cp := TextureRect.new()
+			cp.texture = face.texture
+			cp.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			cp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			cp.size = Vector2(fs * 0.8, fs * 0.8)
+			cp.modulate = Color(0.75, 0.5, 1.0, 0.0)
+			cp.set_meta("side", side)
+			cutin.add_child(cp)
+			cutin.move_child(cp, face.get_index())   # behind the real one
+			copies.append(cp)
+	cutin.show()
+	band.position.x = -vp.x * 1.8
+	face.position.x = -fs * 1.2
+	for l in [big, tag, sub, bubble]:
+		(l as Control).modulate.a = 0.0
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(band, "position:x", -vp.x * 0.25, 0.18).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(face, "position:x", vp.x * 0.14, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.05)
+	for i in 4:
+		var l: Control = [tag, big, sub, bubble][i]
+		tw.tween_property(l, "modulate:a", 1.0, 0.12).set_delay(0.16 + i * 0.12)
+	for cp in copies:
+		var c2: TextureRect = cp
+		var sd: float = c2.get_meta("side")
+		var home := Vector2(vp.x * 0.14 + fs * 0.1, vp.y * 0.36)
+		c2.position = home
+		tw.tween_property(c2, "modulate:a", 0.85, 0.15).set_delay(0.45)
+		tw.tween_property(c2, "position", home + Vector2(sd * fs * 0.62, -fs * 0.06), 0.35).set_delay(0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var hold := 2.6 if is_move else 3.4
+	tw.chain().tween_interval(hold)
+	tw.chain().tween_property(cutin, "modulate:a", 0.0, 0.25)
+	var done := {"v": false}
+	var finish := func() -> void:
+		if done["v"]:
+			return
+		done["v"] = true
+		cutaway_skip = Callable()
+		if tw.is_valid():
+			tw.kill()
+		cutin.hide()
+		cutin.modulate.a = 1.0
+		if after.is_valid():
+			after.call()
+		elif is_move:
+			cutaway_lock = false
+		else:
+			cutaway_lock = false
+	cutaway_skip = finish
+	tw.chain().tween_callback(finish)
+	play_sfx("roar", 0.0, -6.0)
+	flash_rect.color = Color(0.8, 0.5, 1.0, 0.5) if is_move else Color(1, 1, 1, 0.4)
+
+
 ## Every opponent has one star defender who is far better than the rest.
 func apply_star() -> void:
 	if in_camp or league_teams.is_empty() or defenders.is_empty():
@@ -6169,7 +6571,8 @@ const SAVE_KEYS := ["stats", "level", "xp", "points", "gold", "mate_lv", "lineup
 	"game_wins", "in_camp", "tree_points", "perks", "league_players", "league_stats", "history", "season_champion",
 	"your_finish", "loot_items", "loot_counter", "trophies", "drill_best", "rival", "rival_team", "rival_w",
 	"rival_l", "ult", "awards_done_season", "interview_done", "games_played", "park_done",
-	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen", "mate_scale"]
+	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen", "mate_scale",
+	"scouted", "scout_points", "draft_pending", "draft_class", "drafted_ids"]
 
 var town_save_t := 0.0
 
@@ -6235,6 +6638,7 @@ var mate_scale := 2   # 2 = teammate levels are on the 1-99 scale
 
 ## Saves from before teammates went to 1-99 had levels 1-10: move them to the new scale.
 func convert_old_save(sv: Dictionary) -> void:
+	ensure_roster()
 	if int(sv.get("mate_scale", 1)) >= 2:
 		return
 	for id in mate_lv.keys():
@@ -6396,7 +6800,7 @@ func features_process(delta: float) -> void:
 		stiff_t -= delta
 		if stiff_t <= 0.0 and not rb_fig.is_empty() and rb_fig.has("stiff"):
 			(rb_fig["stiff"] as StiffArm).target = 0.0
-	if state in ["town", "dialog", "scout", "notice", "event", "drillmenu"]:
+	if state in ["town", "dialog", "scout", "bonds", "notice", "event", "drillmenu"]:
 		update_goku(delta)
 	if state == "town":
 		town_save_t += real
@@ -8084,6 +8488,10 @@ func features_input(k: int) -> bool:
 		return true
 	match state:
 		"pre_snap":
+			if cutaway_lock:
+				if k == KEY_ENTER or k == KEY_SPACE:
+					skip_cutaway()   # Enter skips the star's cutaway
+				return true
 			if snap_pending:
 				return true   # play is called, waiting for the snap
 			if k >= KEY_1 and k <= KEY_6 and cur_look != "" and book_open:
@@ -8109,6 +8517,16 @@ func features_input(k: int) -> bool:
 			if k == KEY_E or k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_ESCAPE:
 				dialog_label.hide()
 				state = "town"
+			return true
+		"bonds":
+			if k == KEY_W or k == KEY_UP:
+				bond_sel = (bond_sel - 1 + BOND_ORDER.size()) % BOND_ORDER.size()
+				refresh_bonds()
+			elif k == KEY_S or k == KEY_DOWN:
+				bond_sel = (bond_sel + 1) % BOND_ORDER.size()
+				refresh_bonds()
+			elif k == KEY_B or k == KEY_E or k == KEY_ESCAPE:
+				close_bonds()
 			return true
 		"event":
 			if k >= KEY_1 and k <= KEY_3:
@@ -10237,7 +10655,7 @@ func playcall_process(delta: float) -> void:
 		screen_t = -1.0
 		# Let the rushers go, and sprint out left to form a wall in front of the back
 		var mid := FIELD_W * 0.5
-		var spots := [Vector2(los + 0.8, mid - 6.0), Vector2(los + 1.2, mid - 9.0), Vector2(los + 0.6, mid - 12.0)]
+		var spots := [Vector2(los + 0.8, mid - 6.0), Vector2(los + 1.2, mid - 8.0), Vector2(los + 0.6, mid - 10.0), Vector2(los + 1.0, mid - 12.0), Vector2(los + 0.8, mid - 14.0)]
 		var n := 0
 		for ol in linemen:
 			if ol.get("lead", false) or n >= spots.size():
@@ -11342,33 +11760,124 @@ func play_now(lg: int = -1) -> void:
 	update_hud()
 
 
-# ================================================================== SCOUTING REPORT (recruiting screen)
+# ================================================================== FREE AGENCY + SCOUTING (Scout Ines Ortega in town)
+# Three tabs: FREE AGENTS · OFFENSE (10), FREE AGENTS · DEFENSE (10), SCOUTING (one prospect per position).
+# Free agents are long-term buys with gold. Scouting: scout one prospect between games to reveal his
+# real ratings; after game 9 (end of the regular season) you draft one of them for free.
+
+const SCOUT_POSITIONS := ["QB", "RB", "FB", "WR", "TE", "OL", "DL", "LB", "CB", "S"]
+const HUB_TABS := ["FREE AGENTS · OFFENSE", "FREE AGENTS · DEFENSE", "SCOUTING"]
 
 var scout_root: Control
 var scout_sel := 0
-var scout_cards: Array = []   # SlantBox per recruit
+var scout_tab := 0
 var scout_say: Label
 var scout_alert: Label3D
+var scout_msg := ""
+# saved
+var scouted := {}            # prospect id -> true
+var scout_points := 0        # one per game played; spend to scout a prospect
+var draft_pending := false   # true after game 9 until you pick
+var draft_class := 0         # which season's prospects are on the board
+var drafted_ids := {}        # prospect ids you drafted
+
+
+## Rating for any player (teammate, free agent or prospect) from id, position and level.
+func rating_for(id: String, pos: String, lv: int, key: String) -> int:
+	var base := 38 + absi(hash(id + key)) % 18
+	var keys := pos_stats(pos)
+	if keys.size() > 0 and String(keys[absi(hash(id)) % keys.size()][0]) == key:
+		base += 8
+	return clampi(int(round(float(base) + float(99 - base) * float(lv - 1) / 98.0)), 1, 99)
+
+
+func ovr_for(id: String, pos: String, lv: int) -> int:
+	var keys := pos_stats(pos)
+	var tot := 0
+	for k in keys:
+		tot += rating_for(id, pos, lv, String(k[0]))
+	return tot / maxi(keys.size(), 1)
+
+
+func fa_level(q: Dictionary) -> int:
+	return int(q.get("lvl", start_lv(int(q.get("lv", 1)))))
+
+
+func fa_price(q: Dictionary) -> int:
+	return 150 + fa_level(q) * 18
+
+
+func fa_ovr(q: Dictionary) -> int:
+	return ovr_for(String(q["id"]), String(q["pos"]), fa_level(q))
+
+
+func fa_page(side: String) -> Array:
+	var out: Array = []
+	for q in FREE_AGENTS:
+		if String(q.get("side", "O")) == side:
+			out.append(q)
+	return out
+
+
+## This class of prospects: one per position, the same all season (seeded by the class year).
+func prospects() -> Array:
+	var cls := draft_class if draft_pending else season
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7700 + cls * 31
+	var out: Array = []
+	for pos in SCOUT_POSITIONS:
+		var first: String = GEN_FIRST[rng.randi_range(0, GEN_FIRST.size() - 1)]
+		var last: String = GEN_LAST[rng.randi_range(0, GEN_LAST.size() - 1)]
+		var lv := rng.randi_range(4, 42) + (cls - 1) * 4
+		var pid := "pros%d_%s" % [cls, pos]
+		out.append({"id": pid, "name": "%s %s" % [first, last], "pos": pos, "num": rng.randi_range(2, 99),
+			"lvl": clampi(lv, 1, 80), "college": ["Ironvale State", "Duskwood Tech", "Stormhold U", "Emberfall A&M",
+			"Frostmere College", "Saltmarsh U", "Goldcrest State"][rng.randi_range(0, 6)]})
+	return out
+
+
+func prospect_guess(q: Dictionary) -> String:
+	var o := fa_ovr(q)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(String(q["id"]) + "guess")
+	var lo := clampi(o - rng.randi_range(6, 14), 1, 99)
+	var hi := clampi(o + rng.randi_range(6, 14), 1, 99)
+	return "%d-%d" % [lo, hi]
+
+
+func hub_rows() -> Array:
+	match scout_tab:
+		0:
+			return fa_page("O")
+		1:
+			return fa_page("D")
+	return prospects()
 
 
 func close_scout() -> void:
 	if scout_root:
 		scout_root.queue_free()
 	scout_root = null
-	scout_cards = []
 	state = "town"
 	dialog_label.hide()
+	update_scout_alert()
 
 
 func scout_move(d: int) -> void:
-	var n := RECRUITS.size()
+	var n := maxi(hub_rows().size(), 1)
 	scout_sel = clampi(scout_sel + d, 0, n - 1)
-	show_scout_screen(scout_say.text if scout_say else "")
+	show_scout_screen("")
 
 
-## Who on your team this recruit would push for a starting job.
-func recruit_need(q: Dictionary) -> Array:   # [text, is_upgrade]
-	var pos := String(q["pos"])
+func scout_tab_move(d: int) -> void:
+	scout_tab = (scout_tab + d + HUB_TABS.size()) % HUB_TABS.size()
+	scout_sel = 0
+	scout_msg = ""
+	show_scout_screen("")
+
+
+## Who on your team this player would push for a starting job.
+func need_text(pos: String, lv: int) -> Array:   # [text, is_upgrade]
 	var slots: Array = []
 	for g in DEPTH_GROUPS:
 		if String(g["pos"]) == pos:
@@ -11382,17 +11891,65 @@ func recruit_need(q: Dictionary) -> Array:   # [text, is_upgrade]
 		var pid := String(lineup.get(sl, ""))
 		if pid == "":
 			continue
-		var lv := level if pid == "you" else mate_lvl(pid)
-		if lv < worst_lv:
-			worst_lv = lv
+		var plv := level if pid == "you" else mate_lvl(pid)
+		if plv < worst_lv:
+			worst_lv = plv
 			worst_slot = String(sl)
 			worst_name = String(player_info(pid)["name"])
-	if worst_slot != "" and start_lv(int(q["lv"])) > worst_lv:
+	if worst_slot != "" and lv > worst_lv:
 		return ["Upgrade over %s: %s (Lv %d)" % [worst_slot, worst_name, worst_lv], true]
 	return ["Backup at %s" % pos, false]
 
 
-func show_scout_screen(msg: String) -> void:
+## Enter / click on a row: sign a free agent, scout a prospect, or draft one.
+func scout_act(i: int) -> void:
+	var rows := hub_rows()
+	if i < 0 or i >= rows.size():
+		return
+	scout_sel = i
+	var q: Dictionary = rows[i]
+	var id := String(q["id"])
+	if scout_tab < 2:
+		if signed.has(id):
+			scout_msg = "%s is already on your team." % q["name"]
+		elif not recruit_ready(q):
+			scout_msg = "%s wants to see you %s first (%d / %d)." % [q["name"], fa_goal_text(q).to_lower(), mini(fa_progress(q), int(q["target"])), int(q["target"])]
+		else:
+			signed[id] = true
+			roster.append({"id": id, "name": q["name"], "pos": q["pos"], "num": q["num"], "lv": 1})
+			mate_lv[id] = fa_level(q)
+			anime_banner("SIGNED: %s!" % String(q["name"]).to_upper(), Color(1.0, 0.85, 0.2))
+			flash_rect.color = Color(1.0, 0.9, 0.6, 0.45)
+			play_sfx("roar", 0.1, -12.0)
+			scout_msg = "Done deal! %s is on your bench: start him in the Depth Chart (M)." % q["name"]
+			update_hud()
+	else:
+		if drafted_ids.has(id):
+			scout_msg = "%s is already on your team." % q["name"]
+		elif draft_pending:
+			draft_pending = false
+			drafted_ids[id] = true
+			roster.append({"id": id, "name": q["name"], "pos": q["pos"], "num": q["num"], "lv": 1})
+			mate_lv[id] = fa_level(q)
+			scouted[id] = true
+			anime_banner("DRAFTED: %s!" % String(q["name"]).to_upper(), Color(0.5, 1.0, 0.6))
+			flash_rect.color = Color(0.7, 1.0, 0.7, 0.45)
+			play_sfx("roar", 0.1, -10.0)
+			scout_msg = "Welcome to Hearthfield, %s! He's on your bench (M to start him)." % q["name"]
+		elif scouted.has(id):
+			scout_msg = "Already scouted. The draft opens after game 9 of the season."
+		elif scout_points <= 0:
+			scout_msg = "No scouting trips left. You get one after every game."
+		else:
+			scout_points -= 1
+			scouted[id] = true
+			flash_rect.color = Color(0.6, 0.85, 1.0, 0.35)
+			scout_msg = "Report's in on %s: OVR %d. %s" % [q["name"], fa_ovr(q), "A real gem!" if fa_ovr(q) >= 60 else ("Solid prospect." if fa_ovr(q) >= 50 else "Needs work.")]
+	show_scout_screen("")
+	update_scout_alert()
+
+
+func show_scout_screen(_msg: String) -> void:
 	if scout_root:
 		scout_root.queue_free()
 	dialog_label.hide()
@@ -11401,233 +11958,239 @@ func show_scout_screen(msg: String) -> void:
 	scout_root.size = vp
 	ui_layer.add_child(scout_root)
 	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.02, 0.06, 0.9)
+	dim.color = Color(0.01, 0.02, 0.06, 0.93)
 	dim.size = vp
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scout_root.add_child(dim)
-	var n_signed := 0
-	var n_ready := 0
-	for q in RECRUITS:
-		if signed.has(q["id"]):
-			n_signed += 1
-		elif recruit_ready(q):
-			n_ready += 1
-	# Header
-	var title := ui_label("SCOUTING REPORT", 52, GOLD_TXT, italic_font, 12)
-	title.position = Vector2(48, 26)
+	var rows := hub_rows()
+	scout_sel = clampi(scout_sel, 0, maxi(rows.size() - 1, 0))
+	var W := minf(1180.0, vp.x - 60.0)
+	var x0 := (vp.x - W) * 0.5
+	var y := 22.0
+	var title := ui_label("FREE AGENCY" if scout_tab < 2 else "SCOUTING", 40, Color.WHITE, head_font, 6)
+	title.position = Vector2(x0, y)
 	scout_root.add_child(title)
-	var sub := ui_label("HEARTHFIELD LEGENDS  ·  %d OF %d SIGNED" % [n_signed, RECRUITS.size()], 16, Color(0.6, 0.67, 0.85), italic_font, 4)
-	sub.position = Vector2(54, 92)
-	scout_root.add_child(sub)
-	# Scout on the left
-	var fr := slant(Color(0.12, 0.16, 0.35), Color(0.05, 0.07, 0.15), Vector2(230, 250), false, 18.0, GOLD, 3.0)
-	fr.position = Vector2(40, 140)
-	scout_root.add_child(fr)
-	var face := TextureRect.new()
-	face.texture = portrait_tex("scout")
-	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	face.size = Vector2(180, 180)
-	face.position = Vector2(25, 12)
-	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fr.add_child(face)
-	var tab := slant(Color(0.85, 0.65, 0.25), Color(0.55, 0.35, 0.1), Vector2(230, 46), false, 12.0, Color(0, 0, 0, 0), 0.0)
-	tab.position = Vector2(0, 204)
-	fr.add_child(tab)
-	var tn := ui_label("INES ORTEGA", 20, Color(0.08, 0.05, 0.02), italic_font, 0)
-	tn.position = Vector2(22, 2)
-	tab.add_child(tn)
-	var ts := ui_label("SCOUT  ·  RECRUITING", 11, Color(0.15, 0.08, 0.02), null, 0)
-	ts.position = Vector2(24, 27)
-	tab.add_child(ts)
-	var bubble := PanelContainer.new()
-	var bsb := StyleBoxFlat.new()
-	bsb.bg_color = Color(0.97, 0.96, 0.92)
-	bsb.set_corner_radius_all(10)
-	bsb.set_content_margin_all(12)
-	bubble.add_theme_stylebox_override("panel", bsb)
-	bubble.position = Vector2(40, 404)
-	bubble.custom_minimum_size = Vector2(230, 0)
-	bubble.size = Vector2(230, 0)
-	scout_root.add_child(bubble)
-	scout_say = Label.new()
-	scout_say.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	scout_say.custom_minimum_size = Vector2(206, 0)
-	scout_say.add_theme_font_size_override("font_size", 14)
-	scout_say.add_theme_color_override("font_color", Color(0.12, 0.12, 0.18))
-	if msg == "":
-		msg = "\"Hit the goal on a card and that player will want to join you. Signing is free.\"" if n_ready == 0 \
-			else "\"Somebody's ready to sign! Press Enter on the gold card.\""
-	scout_say.text = msg
-	bubble.add_child(scout_say)
-	# Recruit cards, 3 x 2
-	scout_cards = []
-	var gx := 300.0
-	var gw := vp.x - gx - 40.0
-	var cw := (gw - 2.0 * 16.0) / 3.0
-	var ch := 196.0
-	for i in RECRUITS.size():
-		var q: Dictionary = RECRUITS[i]
-		var is_signed := signed.has(q["id"])
-		var ready := recruit_ready(q)
+	var right := ui_label("HIT THE GOAL, HE SIGNS FOR FREE" if scout_tab < 2 else "SCOUTING TRIPS: %d     %s" % [scout_points,
+		"DRAFT IS OPEN: PICK ONE!" if draft_pending else "Draft opens after game 9"], 18, GOLD_TXT, italic_font, 5)
+	right.size = Vector2(600, 30)
+	right.position = Vector2(x0 + W - 600, y + 14)
+	right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	scout_root.add_child(right)
+	y += 54
+	var rule := ColorRect.new()
+	rule.color = Color(0.7, 0.12, 0.14)
+	rule.size = Vector2(W, 2)
+	rule.position = Vector2(x0, y)
+	scout_root.add_child(rule)
+	y += 10
+	# Tabs
+	var tx := x0
+	for ti in HUB_TABS.size():
+		var on := ti == scout_tab
+		var tb := slant(Color(0.62, 0.07, 0.09) if on else Color(0.09, 0.1, 0.14), Color(0.4, 0.04, 0.06) if on else Color(0.06, 0.07, 0.1),
+			Vector2(280, 36), false, 10.0, Color.WHITE if on else Color(0.3, 0.32, 0.38), 1.5)
+		tb.position = Vector2(tx, y)
+		tb.mouse_filter = Control.MOUSE_FILTER_STOP
+		scout_root.add_child(tb)
+		var tl := ui_label(String(HUB_TABS[ti]), 15, Color.WHITE if on else Color(0.6, 0.64, 0.74), italic_font, 3)
+		tl.size = Vector2(280, 36)
+		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tb.add_child(tl)
+		var tidx := ti
+		var tclick := func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				scout_tab = tidx
+				scout_sel = 0
+				scout_msg = ""
+				show_scout_screen("")
+		tb.gui_input.connect(tclick)
+		tx += 292
+	var hint_tab := ui_label("◄ A / D ►", 14, Color(0.6, 0.64, 0.74), null, 3)
+	hint_tab.position = Vector2(tx + 8, y + 9)
+	scout_root.add_child(hint_tab)
+	y += 48
+	# Featured player banner
+	if not rows.is_empty():
+		var q: Dictionary = rows[scout_sel]
+		var id := String(q["id"])
+		var known := scout_tab < 2 or scouted.has(id) or drafted_ids.has(id)
+		var lv := fa_level(q)
+		var gtex := GradientTexture2D.new()
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.95, 0.78, 0.25) if scout_tab < 2 else Color(0.35, 0.75, 1.0))
+		grad.set_color(1, Color(0.12, 0.13, 0.17))
+		gtex.gradient = grad
+		gtex.width = 256
+		gtex.height = 8
+		var fsb := StyleBoxTexture.new()
+		fsb.texture = gtex
+		var feat := Panel.new()
+		feat.add_theme_stylebox_override("panel", fsb)
+		feat.size = Vector2(W, 120)
+		feat.position = Vector2(x0, y)
+		feat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		scout_root.add_child(feat)
+		var face := TextureRect.new()
+		face.texture = face_tex(id)
+		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		face.size = Vector2(100, 100)
+		face.position = Vector2(14, 10)
+		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		feat.add_child(face)
+		var nm := ui_label(String(q["name"]).to_upper(), 32, Color.WHITE, head_font, 8)
+		nm.position = Vector2(130, 8)
+		feat.add_child(nm)
+		var meta_t := ""
+		if scout_tab < 2:
+			meta_t = "%s  #%d     LV %d     OVR %d     GOAL: %s  (%d / %d)" % [q["pos"], int(q["num"]), lv, fa_ovr(q), fa_goal_text(q).to_upper(),
+				mini(fa_progress(q), int(q["target"])), int(q["target"])]
+		else:
+			meta_t = "%s  #%d     %s     %s" % [q["pos"], int(q["num"]), String(q["college"]).to_upper(),
+				("LV %d     OVR %d" % [lv, fa_ovr(q)]) if known else ("SCOUT'S GUESS: OVR %s" % prospect_guess(q))]
+		var meta := ui_label(meta_t, 16, Color(0.75, 0.88, 1.0), italic_font, 4)
+		meta.position = Vector2(132, 48)
+		feat.add_child(meta)
+		var sx := 132.0
+		for k in pos_stats(String(q["pos"])):
+			var val := rating_for(id, String(q["pos"]), lv, String(k[0]))
+			var sl := ui_label("%s  %s" % [String(k[2]).to_upper(), str(val) if known else "??"], 11, Color(0.88, 0.9, 0.96), null, 3)
+			sl.position = Vector2(sx, 76)
+			feat.add_child(sl)
+			var pb := ui_bar(rating_col(val) if known else Color(0.35, 0.38, 0.45), 130, 6)
+			pb.max_value = 99
+			pb.value = val if known else 0
+			pb.position = Vector2(sx, 96)
+			feat.add_child(pb)
+			sx += 150
+		var nd: Array = need_text(String(q["pos"]), lv)
+		var ndl := ui_label(String(nd[0]) if known else "Scout him to see where he fits", 14, Color(0.5, 0.95, 0.6) if (known and bool(nd[1])) else Color(0.75, 0.78, 0.88), null, 4)
+		ndl.size = Vector2(360, 24)
+		ndl.position = Vector2(W - 380, 14)
+		ndl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		feat.add_child(ndl)
+		y += 128
+	# Column header
+	var cols: Array = [["#", 50.0], ["NAME", 300.0] if scout_tab < 2 else ["NAME", 330.0], ["POS", 70.0], ["LV", 70.0], ["OVR", 110.0]]
+	cols.append_array([["GOAL", 360.0], ["STATUS", W - 990.0]] if scout_tab < 2 else [["COLLEGE", 200.0], ["STATUS", W - 830.0]])
+	var hb := ColorRect.new()
+	hb.color = Color(0.62, 0.64, 0.68)
+	hb.size = Vector2(W, 26)
+	hb.position = Vector2(x0, y)
+	scout_root.add_child(hb)
+	var cx := 0.0
+	for c in cols:
+		var hl := ui_label(String(c[0]), 14, Color(0.08, 0.09, 0.12), head_font, 0)
+		hl.size = Vector2(float(c[1]), 26)
+		hl.position = Vector2(cx, 0)
+		hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if String(c[0]) in ["NAME", "COLLEGE", "STATUS", "GOAL"] else HORIZONTAL_ALIGNMENT_CENTER
+		hb.add_child(hl)
+		cx += float(c[1])
+	y += 28
+	var rh := clampf((vp.y - y - 96.0) / 10.0, 26.0, 36.0)
+	for i in rows.size():
+		var q2: Dictionary = rows[i]
+		var id2 := String(q2["id"])
 		var sel := i == scout_sel
-		var card := slant(Color(0.11, 0.15, 0.32, 0.97) if ready else Color(0.07, 0.1, 0.22, 0.97), Color(0.03, 0.05, 0.12, 0.97),
-			Vector2(cw, ch), false, 14.0, GOLD if ready else (Color(0.45, 0.85, 1.0) if sel else Color(0.25, 0.32, 0.55)), 3.0 if (ready or sel) else 1.5)
-		card.position = Vector2(gx + (i % 3) * (cw + 16.0), 140.0 + (i / 3) * (ch + 16.0))
-		card.mouse_filter = Control.MOUSE_FILTER_STOP
-		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		card.clip_contents = true
-		if sel:
-			card.glow = 1.0
-		scout_root.add_child(card)
-		scout_cards.append(card)
-		var dimmed := not ready and not is_signed
-		var inner := Control.new()
-		inner.size = card.size
-		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inner.modulate.a = 0.62 if dimmed and not sel else 1.0
-		card.add_child(inner)
-		# position badge + key
-		var pb := ColorRect.new()
-		pb.color = Color(0.17, 0.23, 0.45)
-		pb.size = Vector2(40, 22)
-		pb.position = Vector2(22, 14)
-		pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inner.add_child(pb)
-		var pl := ui_label(String(q["pos"]), 13, Color(0.75, 0.83, 1.0), null, 0)
-		pl.size = Vector2(40, 22)
-		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		pl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		pl.position = pb.position
-		inner.add_child(pl)
-		var kl := ui_label(("[%d]" % (i + 1)) + ("  LOCKED" if dimmed else ""), 12, Color(0.55, 0.62, 0.8), null, 3)
-		kl.position = Vector2(72, 16)
-		inner.add_child(kl)
-		var nm := ui_label(String(q["name"]), 20, Color.WHITE, italic_font, 6)
-		nm.position = Vector2(20, 42)
-		nm.size = Vector2(cw - 36, 28)
-		nm.clip_text = true
-		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		inner.add_child(nm)
-		var stars := ""
-		for st in int(q["lv"]):
-			stars += "★"
-		var lv := ui_label("Lv %d  %s   #%d" % [start_lv(int(q["lv"])), stars, int(q["num"])], 13, GOLD_TXT, null, 3)
-		lv.position = Vector2(22, 72)
-		inner.add_child(lv)
-		var prog := mini(recruit_progress(q), int(q["target"]))
-		var gl := ui_label("%s   %d / %d" % [String(q["goal"]), prog, int(q["target"])], 12, Color(0.72, 0.77, 0.9), null, 3)
-		gl.position = Vector2(22, 98)
-		gl.size = Vector2(cw - 40, 34)
-		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		inner.add_child(gl)
-		var bar := ui_bar(GOLD if (ready or is_signed) else Color(0.32, 0.7, 1.0), cw - 48, 9)
-		bar.max_value = float(q["target"])
-		bar.value = float(prog)
-		bar.position = Vector2(22, 136)
-		inner.add_child(bar)
-		var need: Array = recruit_need(q)
-		var nd := ui_label("On your team" if is_signed else String(need[0]), 12,
-			Color(0.5, 0.9, 0.6) if (bool(need[1]) or is_signed) else Color(0.6, 0.66, 0.8), null, 3)
-		nd.position = Vector2(22, 156)
-		nd.size = Vector2(cw - 40, 20)
-		nd.clip_text = true
-		inner.add_child(nd)
-		if ready:
-			var rib := ColorRect.new()
-			rib.color = GOLD_TXT
-			rib.size = Vector2(170, 22)
-			rib.position = Vector2(cw - 96, 16)
-			rib.rotation = 0.6
-			rib.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			card.add_child(rib)
-			var rl := ui_label("READY TO SIGN", 11, Color(0.15, 0.08, 0.02), null, 0)
-			rl.size = Vector2(170, 22)
-			rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			rl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			rib.add_child(rl)
-			var pulse := card.create_tween().set_loops()
-			pulse.tween_property(card, "glow", 1.0, 0.5)
-			pulse.tween_property(card, "glow", 0.2, 0.5)
-			pulse.tween_callback(card.queue_redraw)
-		if is_signed:
-			card.add_child(make_stamp(card.size))
+		var on_team := signed.has(id2) or drafted_ids.has(id2)
+		var known2 := scout_tab < 2 or scouted.has(id2) or drafted_ids.has(id2)
+		var row := ColorRect.new()
+		row.color = Color(0.62, 0.07, 0.09) if sel else (Color(0.07, 0.1, 0.18) if i % 2 == 0 else Color(0.05, 0.065, 0.11))
+		row.size = Vector2(W, rh - 2)
+		row.position = Vector2(x0, y)
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+		scout_root.add_child(row)
+		var dimc := Color(0.55, 0.58, 0.65) if on_team and not sel else Color.WHITE
+		var status := ""
+		var scol := Color.WHITE
+		var lv2 := fa_level(q2)
+		if scout_tab < 2:
+			if on_team:
+				status = "SIGNED"
+				scol = Color(0.9, 0.35, 0.3)
+			elif recruit_ready(q2):
+				status = "READY TO SIGN!"
+				scol = GOLD_TXT
+			else:
+				status = "%d / %d" % [mini(fa_progress(q2), int(q2["target"])), int(q2["target"])]
+				scol = Color(0.6, 0.65, 0.78)
+		else:
+			if on_team:
+				status = "DRAFTED"
+				scol = Color(0.5, 1.0, 0.6)
+			elif draft_pending:
+				status = "DRAFT HIM" if known2 else "DRAFT (UNSCOUTED)"
+				scol = Color(0.5, 1.0, 0.6)
+			elif known2:
+				status = "SCOUTED"
+				scol = Color(0.45, 0.8, 1.0)
+			else:
+				status = "SCOUT (1 TRIP)" if scout_points > 0 else "NOT SCOUTED"
+				scol = GOLD_TXT if scout_points > 0 else Color(0.6, 0.65, 0.78)
+		var cells: Array = [str(i + 1), String(q2["name"]), String(q2["pos"]), str(lv2) if known2 else "?",
+			str(fa_ovr(q2)) if known2 else prospect_guess(q2)]
+		if scout_tab < 2:
+			cells.append_array([fa_goal_text(q2), status])
+		else:
+			cells.append_array([String(q2["college"]), status])
+		cx = 0.0
+		for ci in cols.size():
+			var txt := String(cells[ci])
+			var col := dimc
+			if ci == 4:
+				col = (rating_col(fa_ovr(q2)) if known2 else Color(0.7, 0.72, 0.8)) if not sel else Color.WHITE
+			elif ci == cols.size() - 1:
+				col = scol if not sel else Color.WHITE
+			elif ci == 5 and scout_tab < 2:
+				col = GOLD_TXT if not sel else Color.WHITE
+			var cl := ui_label(txt, 17, col, italic_font, 3)
+			cl.size = Vector2(float(cols[ci][1]), rh - 2)
+			cl.position = Vector2(cx + (6.0 if String(cols[ci][0]) in ["NAME", "COLLEGE", "STATUS", "GOAL"] else 0.0), 0)
+			cl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if String(cols[ci][0]) in ["NAME", "COLLEGE", "STATUS", "GOAL"] else HORIZONTAL_ALIGNMENT_CENTER
+			cl.clip_text = true
+			row.add_child(cl)
+			cx += float(cols[ci][1])
 		var idx := i
-		var on_click := func(ev: InputEvent) -> void:
+		var rclick := func(ev: InputEvent) -> void:
 			var mb := ev as InputEventMouseButton
 			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 				if scout_sel == idx:
-					sign_recruit(idx)
+					scout_act(idx)
 				else:
 					scout_sel = idx
-					show_scout_screen(scout_say.text)
-		card.gui_input.connect(on_click)
-	# Footer
-	var foot := ui_label("ARROWS / MOUSE  browse     ENTER or 1-6  sign     E  leave", 15, Color(0.6, 0.66, 0.8), italic_font, 4)
-	foot.position = Vector2(gx, 140.0 + 2.0 * ch + 2.0 * 16.0 + 6.0)
+					show_scout_screen("")
+		row.gui_input.connect(rclick)
+		y += rh
+	# Ines + message + footer
+	var say := scout_msg
+	if say == "":
+		if scout_tab < 2:
+			say = "These are the big names. They won't take your money. They want to see what you can do. Hit their goal and they're yours."
+		elif draft_pending:
+			say = "Season's over. Draft day! Pick ONE prospect. Scouted guys are a safer bet."
+		else:
+			say = "One prospect at every position. Scout one between each game to see what he's really got. After game 9, you pick one."
+	scout_say = ui_label("INES ORTEGA:  \"%s\"" % say, 16, Color(0.95, 0.9, 0.75), italic_font, 4)
+	scout_say.position = Vector2(x0, vp.y - 62)
+	scout_say.size = Vector2(W, 24)
+	scout_say.clip_text = true
+	scout_root.add_child(scout_say)
+	var foot := ui_label("A / D  page     W / S  player     ENTER  %s     E  leave" % ("sign (when his goal is done)" if scout_tab < 2 else ("draft" if draft_pending else "scout")),
+		14, Color(0.6, 0.66, 0.8), null, 3)
+	foot.position = Vector2(x0, vp.y - 34)
 	scout_root.add_child(foot)
-	if n_ready > 0:
-		var rd := ui_label("%d READY TO SIGN" % n_ready, 15, GOLD_TXT, italic_font, 4)
-		rd.position = Vector2(vp.x - 240, 140.0 + 2.0 * ch + 2.0 * 16.0 + 6.0)
-		rd.size = Vector2(200, 24)
-		rd.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		scout_root.add_child(rd)
 
 
-## Red "SIGNED" stamp across a card.
-func make_stamp(sz: Vector2) -> Control:
-	var holder := Control.new()
-	holder.size = sz
-	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var st := Label.new()
-	st.text = "SIGNED"
-	st.add_theme_font_size_override("font_size", 34)
-	st.add_theme_color_override("font_color", Color(0.9, 0.22, 0.2))
-	if italic_font:
-		st.add_theme_font_override("font", italic_font)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.05, 0.1, 0.55)
-	sb.border_color = Color(0.9, 0.22, 0.2)
-	sb.set_border_width_all(4)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	st.add_theme_stylebox_override("normal", sb)
-	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(st)
-	st.reset_size()
-	st.pivot_offset = st.size * 0.5
-	st.position = (sz - st.size) * 0.5 + Vector2(0, 6)
-	st.rotation = -0.24
-	st.name = "Stamp"
-	return holder
-
-
-## The stamp slams down on a fresh signing.
-func scout_stamp_anim(i: int) -> void:
-	if i >= scout_cards.size():
-		return
-	var card: Control = scout_cards[i]
-	for c in card.get_children():
-		var stp := c.get_node_or_null("Stamp") as Label
-		if stp:
-			stp.scale = Vector2(2.6, 2.6)
-			stp.modulate.a = 0.0
-			var tw := create_tween()
-			tw.tween_property(stp, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-			tw.parallel().tween_property(stp, "modulate:a", 1.0, 0.1)
-	flash_rect.color = Color(1.0, 0.9, 0.6, 0.45)
-	cam_shake = 0.3
-	play_sfx("smack", 0.05, -4.0)
-	play_sfx("roar", 0.1, -14.0)
-
-
-## A red "!" over the Scout in town when someone is ready to sign.
+## A red "!" over the Scout in town when there's something to do there.
 func update_scout_alert() -> void:
 	if scout_alert == null:
 		return
-	var any := false
-	for q in RECRUITS:
+	var any := draft_pending or (scout_points > 0 and not in_camp)
+	for q in FREE_AGENTS:
 		if recruit_ready(q):
 			any = true
 	scout_alert.visible = any
@@ -12361,14 +12924,17 @@ func sim_opp_drive(opp: String) -> String:
 		team_off += float(level if pid == "you" else mate_level(pid))
 	team_off /= 6.0
 	var r := randf()
-	var p_td := clampf(0.22 + opp_rating() * 0.003 - team_off * 0.01, 0.08, 0.5)
+	var dfn := team_defense()
+	var p_td := clampf(0.26 + opp_rating() * 0.003 - team_off * 0.006 - (dfn - 1.0) * 0.018, 0.06, 0.55)
+	var hero := String(player_info(String(lineup[DEF_SLOTS.pick_random()]))["name"])
 	if r < p_td:
 		away_score += 7
 		return "The %s answered with a touchdown." % opp
 	if r < p_td + 0.18:
 		away_score += 3
-		return "The %s kicked a field goal." % opp
-	return "Your defense forced a %s punt." % opp
+		return "Your defense held in the red zone. The %s kicked a field goal." % opp
+	return ["Your defense forced a %s punt. Big stop by %s." % [opp, hero], "%s sacked their QB on third down. %s punt." % [hero, opp],
+		"%s picked it off! Your defense gets the ball back." % hero].pick_random()
 
 
 ## Body sizes by position: DL full size, LB in between, DBs slim.
@@ -12555,7 +13121,7 @@ func fill_card(c: PlayCard, play: Dictionary) -> void:
 	var rb_c := Color(1.0, 0.55, 0.15)
 	var wr_c := Color(0.95, 0.95, 0.4)
 	var block_c := Color(0.9, 0.9, 0.9)
-	var line_x := [-2.6, 0.0, 2.6]
+	var line_x := [-5.2, -2.6, 0.0, 2.6, 5.2]
 	if career_pos == "QB":
 		var starts := {"WR1": Vector2(-14, 0), "WR2": Vector2(14, 0), "RB": Vector2(2.5, -4.5), "TE": Vector2(-5.5, 0)}
 		var cols := {"WR1": Color(0.35, 0.9, 1.0), "WR2": Color(0.45, 1.0, 0.45), "RB": rb_c, "TE": Color(1.0, 0.45, 0.75)}
@@ -12576,7 +13142,7 @@ func fill_card(c: PlayCard, play: Dictionary) -> void:
 					pts.append(Vector2(st.x + dy, st.y + ov.x))
 			c.lines.append({"pts": pts, "col": cols[slot], "w": 3.0, "end": "arrow"})
 		var is_screen := String(routes.get("RB", "")) == "screen"
-		var wall := [Vector2(-6.0, 0.8), Vector2(-9.0, 1.2), Vector2(-12.0, 0.6)]
+		var wall := [Vector2(-6.0, 0.8), Vector2(-8.0, 1.4), Vector2(-10.0, 1.0), Vector2(-12.0, 0.6), Vector2(-14.0, 1.2)]
 		for li in line_x.size():
 			var lx: float = line_x[li]
 			if is_screen:
@@ -14072,27 +14638,279 @@ func story_next() -> void:
 	show_story_line()
 
 
+# ---- Soul Bonds screen (B in town)
+const BOND_ORDER := ["rosa", "kira", "coach", "goku"]
+const BOND_COL := {"rosa": Color(1.0, 0.45, 0.7), "kira": Color(0.35, 0.85, 0.95), "coach": Color(0.45, 0.9, 0.5), "goku": Color(1.0, 0.7, 0.3)}
+const BOND_DESC := {
+	"rosa": "Runs the bakery on Main Street. The first person in Hearthfield who believed in you, and she tells everyone.",
+	"kira": "Hearthfield Herald reporter. Smart, nosy, and the only one still digging into what really happened.",
+	"coach": "Head coach of the Legends. Tough as nails. She gave you your last shot and expects you to earn it.",
+	"goku": "Your dog. Loyal, fast, and convinced every squirrel in the park is a defensive back.",
+}
+var bonds_root: Control
+var bond_sel := 0
+
+
+func bond_known(id: String) -> bool:
+	return id == "coach" or id == "goku" or (id == "rosa" and park_done) or (id == "kira" and interview_done)
+
+
+func bond_face(id: String) -> Texture2D:
+	if id == "goku":
+		return goku_tex()
+	return portrait_tex(String(BOND_CHARS[id]["portrait"]))
+
+
+## Little dog portrait for Goku.
+func goku_tex() -> ImageTexture:
+	if _faces.has("goku_dog"):
+		return _faces["goku_dog"]
+	var S := 64
+	var img := Image.create_empty(S, S, false, Image.FORMAT_RGBA8)
+	for y in S:
+		img.fill_rect(Rect2i(0, y, S, 1), Color(1.0, 0.82, 0.55).lerp(Color(0.75, 0.38, 0.2), float(y) / S))
+	var fur := Color(0.92, 0.62, 0.3)
+	var cream := Color(1.0, 0.93, 0.8)
+	_ellipse(img, Vector2(17, 20), Vector2(7, 13), fur.darkened(0.25), false)
+	_ellipse(img, Vector2(47, 20), Vector2(7, 13), fur.darkened(0.25), false)
+	_ellipse(img, Vector2(32, 36), Vector2(19, 18), fur, true)
+	_ellipse(img, Vector2(32, 46), Vector2(11, 9), cream, false)
+	_ellipse(img, Vector2(25, 33), Vector2(3, 3), Color(0.1, 0.07, 0.05), false)
+	_ellipse(img, Vector2(39, 33), Vector2(3, 3), Color(0.1, 0.07, 0.05), false)
+	_ellipse(img, Vector2(32, 42), Vector2(4, 3), Color(0.12, 0.08, 0.07), false)
+	img.fill_rect(Rect2i(30, 49, 4, 5), Color(0.95, 0.4, 0.45))
+	var tex := ImageTexture.create_from_image(img)
+	_faces["goku_dog"] = tex
+	return tex
+
+
 func show_bonds() -> void:
-	var t := "BONDS\n"
-	for id in ["rosa", "kira", "coach", "goku"]:
-		var bc: Dictionary = BOND_CHARS[id]
-		var known: bool = id == "coach" or id == "goku" or (id == "rosa" and park_done) or (id == "kira" and interview_done)
-		if not known:
-			t += "\n???  —  not met yet"
-			continue
-		var lv := bond_level(id)
-		t += "\n%s  (%s)   Lv %d   %s" % [bc["name"], bc["title"], lv, bond_bar(id)]
-		if lv < 5:
-			t += "\n     Next: " + String((bc["rewards"] as Array)[lv])
-	t += "\n\nTalk to them in town and press [2] to hang out (1 energy, once a week).\nPet Goku (F) for bond with him.\n\n[E] Close"
 	dialog_mate = {}
-	state = "notice"
-	dialog_label.text = t
-	dialog_label.show()
-	dialog_label.reset_size()
+	dialog_label.hide()
 	set_portrait("", "")
+	state = "bonds"
+	refresh_bonds()
+
+
+func close_bonds() -> void:
+	if bonds_root:
+		bonds_root.queue_free()
+	bonds_root = null
+	state = "town"
+
+
+func refresh_bonds() -> void:
+	if bonds_root:
+		bonds_root.queue_free()
 	var vp := get_viewport().get_visible_rect().size
-	dialog_label.position = Vector2((vp.x - dialog_label.size.x) * 0.5, (vp.y - dialog_label.size.y) * 0.5)
+	bonds_root = Control.new()
+	bonds_root.size = vp
+	ui_layer.add_child(bonds_root)
+	var bg := ColorRect.new()
+	bg.color = Color(0.07, 0.03, 0.11, 0.96)
+	bg.size = vp
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bonds_root.add_child(bg)
+	var pink := Color(1.0, 0.55, 0.85)
+	var gold := Color(0.98, 0.82, 0.45)
+	var id: String = BOND_ORDER[bond_sel]
+	var bc: Dictionary = BOND_CHARS[id]
+	var known := bond_known(id)
+	var col: Color = BOND_COL[id]
+	var lv := bond_level(id)
+	# Title
+	var t := ui_label("♥ Soul Bonds", 44, pink, italic_font, 10)
+	t.position = Vector2(28, 14)
+	bonds_root.add_child(t)
+	var st := ui_label("Deepen your bonds to unlock perks, gifts and story events.", 15, Color(0.85, 0.82, 0.92), null, 3)
+	st.position = Vector2(34, 72)
+	bonds_root.add_child(st)
+	# Left: the people
+	var ly := 108.0
+	for i in BOND_ORDER.size():
+		var cid: String = BOND_ORDER[i]
+		var ck := bond_known(cid)
+		var sel := i == bond_sel
+		var ccol: Color = BOND_COL[cid]
+		var card := slant(Color(0.24, 0.12, 0.3, 0.95) if sel else Color(0.12, 0.07, 0.17, 0.95), Color(0.08, 0.04, 0.12, 0.95),
+			Vector2(330, 92), false, 10.0, gold if sel else Color(0.35, 0.25, 0.45), 3.0 if sel else 1.5)
+		card.position = Vector2(24, ly)
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		if sel:
+			card.glow = 0.8
+		bonds_root.add_child(card)
+		var fc := TextureRect.new()
+		fc.texture = bond_face(cid)
+		fc.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		fc.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		fc.size = Vector2(76, 76)
+		fc.position = Vector2(16, 8)
+		fc.modulate = Color.WHITE if ck else Color(0.1, 0.08, 0.14)
+		fc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(fc)
+		var nm := ui_label(String(BOND_CHARS[cid]["name"]) if ck else "???", 22, Color.WHITE, italic_font, 5)
+		nm.position = Vector2(104, 10)
+		card.add_child(nm)
+		var rk := ui_label(("♥ Rank %d" % bond_level(cid)) if ck else "Not met yet", 15, ccol if ck else Color(0.55, 0.5, 0.62), null, 3)
+		rk.position = Vector2(106, 40)
+		card.add_child(rk)
+		for sgi in 5:
+			var sg := ColorRect.new()
+			sg.color = ccol if (ck and sgi < bond_level(cid)) else Color(1, 1, 1, 0.12)
+			sg.size = Vector2(34, 8)
+			sg.position = Vector2(106 + sgi * 40, 66)
+			sg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(sg)
+		var ci := i
+		var click := func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				bond_sel = ci
+				refresh_bonds()
+		card.gui_input.connect(click)
+		ly += 102
+	# Center: who they are, rank, effects
+	var cx := 384.0
+	var flag := slant(Color(0.55, 0.12, 0.2), Color(0.3, 0.05, 0.1), Vector2(56, 70), false, 0.0, gold, 2.0)
+	flag.position = Vector2(cx, 104)
+	bonds_root.add_child(flag)
+	var fh := ui_label("♥", 34, gold, null, 4)
+	fh.size = Vector2(56, 70)
+	fh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fh.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	flag.add_child(fh)
+	var big := ui_label(String(bc["name"]) if known else "???", 46, Color.WHITE, italic_font, 10)
+	big.position = Vector2(cx + 72, 96)
+	bonds_root.add_child(big)
+	var ttl := ui_label(("◇ " + String(bc["title"])) if known else "◇ You haven't met them yet", 17, gold, italic_font, 4)
+	ttl.position = Vector2(cx + 76, 150)
+	bonds_root.add_child(ttl)
+	var desc := ui_label(String(BOND_DESC[id]) if known else "Keep playing. Some people in Hearthfield are worth meeting.", 15, Color(0.86, 0.84, 0.92), null, 3)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.size = Vector2(450, 44)
+	desc.position = Vector2(cx, 184)
+	bonds_root.add_child(desc)
+	var heart := ui_label("♥", 86, Color(0.95, 0.35, 0.7) if known else Color(0.4, 0.3, 0.45), null, 8)
+	heart.position = Vector2(cx - 4, 222)
+	bonds_root.add_child(heart)
+	var hn := ui_label(str(lv) if known else "?", 34, Color.WHITE, head_font, 6)
+	hn.size = Vector2(70, 50)
+	hn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hn.position = Vector2(cx + 4, 250)
+	bonds_root.add_child(hn)
+	var brt := ui_label("Bond Rank", 20, Color.WHITE, italic_font, 4)
+	brt.position = Vector2(cx + 100, 236)
+	bonds_root.add_child(brt)
+	for sgi in 5:
+		var sg2 := ColorRect.new()
+		sg2.color = col if (known and sgi < lv) else Color(1, 1, 1, 0.12)
+		sg2.size = Vector2(62, 14)
+		sg2.position = Vector2(cx + 100 + sgi * 68, 268)
+		bonds_root.add_child(sg2)
+		var nl := ui_label(str(sgi + 1), 12, Color(0.75, 0.72, 0.82), null, 2)
+		nl.size = Vector2(62, 16)
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nl.position = Vector2(cx + 100 + sgi * 68, 286)
+		bonds_root.add_child(nl)
+	var pts: int = bonds.get(id, 0)
+	var ptxt := "MAX BOND" if lv >= 5 else "%d / %d bond points to Rank %d" % [pts, int(BOND_XP[lv + 1]), lv + 1]
+	var pl := ui_label(ptxt if known else "", 13, Color(0.8, 0.76, 0.88), null, 2)
+	pl.position = Vector2(cx + 100, 306)
+	bonds_root.add_child(pl)
+	var be := ui_label("Bond Effects", 24, gold, italic_font, 5)
+	be.position = Vector2(cx, 330)
+	bonds_root.add_child(be)
+	var rewards: Array = bc["rewards"]
+	var ry := 366.0
+	for r in rewards.size():
+		var got := known and lv > r
+		var row := slant(Color(0.2, 0.1, 0.26, 0.95) if got else Color(0.11, 0.06, 0.15, 0.95), Color(0.08, 0.04, 0.12, 0.95),
+			Vector2(450, 50), false, 8.0, col if (known and r == lv) else Color(0.35, 0.25, 0.45), 2.0 if (known and r == lv) else 1.0)
+		row.position = Vector2(cx, ry)
+		bonds_root.add_child(row)
+		var mark := ui_label("✓" if got else "·", 20, Color(0.55, 1.0, 0.6) if got else Color(0.6, 0.55, 0.68), null, 3)
+		mark.position = Vector2(14, 12)
+		row.add_child(mark)
+		var rl := ui_label("Rank %d" % (r + 1), 16, Color.WHITE if got else Color(0.7, 0.66, 0.78), italic_font, 3)
+		rl.position = Vector2(38, 14)
+		row.add_child(rl)
+		var txt := String(rewards[r])
+		var head := txt
+		var body := ""
+		if txt.contains(":"):
+			head = txt.split(":")[0]
+			body = txt.substr(txt.find(":") + 1).strip_edges()
+		var rh := ui_label(head if known else "???", 15, gold if got else Color(0.85, 0.8, 0.9), null, 3)
+		rh.position = Vector2(118, 6)
+		rh.size = Vector2(320, 20)
+		rh.clip_text = true
+		row.add_child(rh)
+		if body != "" and known:
+			var rb := ui_label(body, 12, Color(0.82, 0.8, 0.88), null, 2)
+			rb.position = Vector2(118, 27)
+			rb.size = Vector2(320, 18)
+			rb.clip_text = true
+			row.add_child(rb)
+		if not got:
+			var lk := lock_icon(Color(0.6, 0.55, 0.7))
+			lk.position = Vector2(420, 15)
+			row.add_child(lk)
+		ry += 56
+	# Right: big portrait + next rank
+	var rx := 860.0
+	var art := TextureRect.new()
+	art.texture = bond_face(id)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	art.size = Vector2(minf(380.0, vp.x - rx - 20), minf(380.0, vp.x - rx - 20))
+	art.position = Vector2(rx, 40)
+	art.modulate = Color.WHITE if known else Color(0.06, 0.04, 0.08)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bonds_root.add_child(art)
+	var np := slant(Color(0.16, 0.08, 0.22, 0.97), Color(0.08, 0.04, 0.12, 0.97), Vector2(minf(380.0, vp.x - rx - 20), 190), false, 10.0, gold, 2.0)
+	np.position = Vector2(rx, 430)
+	bonds_root.add_child(np)
+	var nt := ui_label(("Next Rank (%d)" % (lv + 1)) if (known and lv < 5) else ("Max Rank" if known else "Locked"), 20, Color.WHITE, italic_font, 4)
+	nt.position = Vector2(18, 10)
+	np.add_child(nt)
+	var ev_txt := ""
+	if not known:
+		ev_txt = "Meet them in Hearthfield first."
+	elif lv >= 5:
+		ev_txt = "You two are as close as it gets. Every perk is unlocked."
+	else:
+		var story := "%s%d" % [id, lv + 1]
+		ev_txt = "REWARD:  %s" % String(rewards[lv])
+		if BOND_STORIES.has(story):
+			ev_txt += "\n\nBOND EVENT: a new story scene unlocks at Rank %d." % (lv + 1)
+		ev_txt += "\n\nHow: %s" % ("pet Goku in town (F)." if id == "goku" else "talk to %s in town and hang out (press 2, 1 energy, once a week)." % String(bc["name"]).split(" ")[0])
+	var evl := ui_label(ev_txt, 14, Color(0.88, 0.85, 0.94), null, 2)
+	evl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	evl.size = Vector2(np.size.x - 36, 140)
+	evl.position = Vector2(18, 44)
+	np.add_child(evl)
+	# Bottom: overall bonus + buttons
+	var perks: Array = []
+	for bid in BOND_ORDER:
+		var rw: Array = BOND_CHARS[bid]["rewards"]
+		for r2 in mini(bond_level(bid), rw.size()):
+			var tx := String(rw[r2])
+			if tx.contains(":") and tx.split(":")[0] == tx.split(":")[0].to_upper():
+				perks.append(tx.substr(tx.find(":") + 1).strip_edges())
+	var ob := slant(Color(0.2, 0.1, 0.24, 0.97), Color(0.08, 0.04, 0.12, 0.97), Vector2(820, 64), false, 14.0, gold, 2.0)
+	ob.position = Vector2(24, vp.y - 80)
+	bonds_root.add_child(ob)
+	var obt := ui_label("Overall Bond Bonus", 18, gold, italic_font, 4)
+	obt.position = Vector2(20, 6)
+	ob.add_child(obt)
+	var obl := ui_label("   |   ".join(PackedStringArray(perks)) if not perks.is_empty() else "No permanent perks yet. Reach Rank 3 with someone to unlock one.", 13, Color.WHITE, null, 2)
+	obl.position = Vector2(22, 34)
+	obl.size = Vector2(780, 22)
+	obl.clip_text = true
+	ob.add_child(obl)
+	var keys := ui_label("W / S  select     CLICK  a card     B  back", 15, Color(0.8, 0.76, 0.9), italic_font, 3)
+	keys.position = Vector2(vp.x - 380, vp.y - 50)
+	bonds_root.add_child(keys)
 
 
 const CONTEST_R := 2.4   # yards: a defender this close to the catch point contests it
