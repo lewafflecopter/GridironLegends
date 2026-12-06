@@ -19835,6 +19835,10 @@ func jersey_num_tex(number: int, col: Color) -> Texture2D:
 	var key := "%d|%s" % [number, col.to_html()]
 	if jersey_tex_cache.has(key):
 		return jersey_tex_cache[key]
+	# Decals can't use a ViewportTexture directly, so: draw the number once in a tiny viewport,
+	# copy the picture into a plain ImageTexture after that frame, then throw the viewport away.
+	var tex := ImageTexture.create_from_image(Image.create(160, 128, false, Image.FORMAT_RGBA8))
+	jersey_tex_cache[key] = tex
 	var vp := SubViewport.new()
 	vp.size = Vector2i(160, 128)
 	vp.transparent_bg = true
@@ -19853,9 +19857,20 @@ func jersey_num_tex(number: int, col: Color) -> Texture2D:
 	l.add_theme_constant_override("outline_size", 10)
 	vp.add_child(l)
 	add_child(vp)
-	var tex := vp.get_texture()
-	jersey_tex_cache[key] = tex
+	_jersey_tex_fill(vp, tex)   # runs on its own over the next couple of frames
 	return tex
+
+
+func _jersey_tex_fill(vp: SubViewport, tex: ImageTexture) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw   # make sure the viewport has drawn
+	if not is_instance_valid(vp):
+		return
+	var img := vp.get_texture().get_image()
+	if img:
+		img.convert(Image.FORMAT_RGBA8)
+		tex.update(img)
+	vp.queue_free()
 
 
 # ================================================================== THROW PICK (QB): freeze, choose the pass, place it
