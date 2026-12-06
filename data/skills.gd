@@ -31,7 +31,7 @@ const SKILL_TREE := [
 	{"id": "elusive", "name": "ELUSIVENESS", "color": "#5fe8ff", "nodes": [
 		{"id": "quick_feet", "name": "Quick Feet", "max": 3, "req": "", "row": 0, "col": 0,
 			"desc": "Your jukes recharge faster.", "per": "-10% juke cooldown"},
-		{"id": "ankle_breaker", "name": "Ankle Breaker", "max": 5, "req": "quick_feet", "row": 1, "col": -1,
+		{"id": "ankle_breaker", "name": "Ankle Breaker", "max": 3, "req": "quick_feet", "row": 1, "col": -1,
 			"desc": "Jukes fool defenders more often.", "per": "+4% whiff chance"},
 		{"id": "spin_doctor", "name": "Spin Doctor", "max": 3, "req": "quick_feet", "row": 1, "col": 1,
 			"desc": "Spins recharge faster and catch defenders from farther away.", "per": "-10% spin cooldown, +0.2 yd reach"},
@@ -45,9 +45,9 @@ const SKILL_TREE := [
 	{"id": "power", "name": "POWER", "color": "#ff7a45", "nodes": [
 		{"id": "iron_shoulders", "name": "Iron Shoulders", "max": 3, "req": "", "row": 0, "col": 0,
 			"desc": "A bigger timing window for the truck stick.", "per": "+17% truck window"},
-		{"id": "bulldozer", "name": "Bulldozer", "max": 5, "req": "iron_shoulders", "row": 1, "col": -1,
+		{"id": "bulldozer", "name": "Bulldozer", "max": 3, "req": "iron_shoulders", "row": 1, "col": -1,
 			"desc": "Your truck stick lands more often.", "per": "+4% truck success"},
-		{"id": "stiff_arm", "name": "Stiff Arm", "max": 5, "req": "iron_shoulders", "row": 1, "col": 1,
+		{"id": "stiff_arm", "name": "Stiff Arm", "max": 3, "req": "iron_shoulders", "row": 1, "col": 1,
 			"desc": "Shrug off defenders who get a hand on you.", "per": "+4% break tackle chance"},
 		{"id": "battering_ram", "name": "Battering Ram", "max": 3, "req": "bulldozer", "row": 2, "col": -1,
 			"desc": "Trucked defenders fly farther and stay down longer.", "per": "+30% knockback, +0.3s down"},
@@ -55,8 +55,8 @@ const SKILL_TREE := [
 			"desc": "Keep churning for extra yards after contact.", "per": "+35% yards after contact"},
 		{"id": "earthquake", "name": "EARTHQUAKE", "max": 1, "req": "battering_ram", "row": 3, "col": -1,
 			"desc": "Ultimate: trucking a defender blasts everyone within 3 yards.", "per": "Ultimate"},
-		{"id": "unstoppable", "name": "UNSTOPPABLE", "max": 1, "req": "leg_drive", "row": 3, "col": 1,
-			"desc": "Ultimate: the first tackle attempt on every play always fails.", "per": "Ultimate"},
+		{"id": "unstoppable", "name": "UNSTOPPABLE", "max": 1, "req": "earthquake", "row": 4, "col": 0,
+			"desc": "Capstone: the first tackle attempt of each DRIVE always fails.", "per": "Capstone"},
 	]},
 	{"id": "mental", "name": "VISION", "color": "#b388ff", "nodes": [
 		{"id": "film_study", "name": "Film Study", "max": 5, "req": "", "row": 0, "col": 0,
@@ -70,6 +70,18 @@ const SKILL_TREE := [
 		{"id": "iron_will", "name": "Iron Will", "max": 3, "req": "clutch", "row": 2, "col": 1,
 			"desc": "Shake off hits faster when you break a tackle.", "per": "-25% slowdown after contact"},
 	]},
+	{"id": "powers", "name": "POWERS", "color": "#c77dff", "nodes": [
+		{"id": "blink_range", "name": "Blink Training", "max": 3, "req": "", "row": 0, "col": 0,
+			"desc": "Blink takes you farther. At the start it barely moves you.", "per": "+1 yd blink distance"},
+		{"id": "blink_charge", "name": "Blink Recharge", "max": 2, "req": "blink_range", "row": 1, "col": -1,
+			"desc": "Rank 1: Blink refreshes every drive instead of once a game. Rank 2: +1 Blink per drive.", "per": "faster Blink"},
+		{"id": "haste_train", "name": "Haste Training", "max": 3, "req": "blink_range", "row": 1, "col": 1,
+			"desc": "Haste lasts longer and goes faster.", "per": "+0.4s Haste, +5% Haste speed"},
+		{"id": "blink_master", "name": "BLINK MASTER", "max": 1, "req": "blink_charge", "row": 2, "col": -1,
+			"desc": "Blink goes 2 more yards and stuns everyone you blink past.", "per": "Capstone"},
+		{"id": "second_wind", "name": "SECOND WIND", "max": 1, "req": "haste_train", "row": 2, "col": 1,
+			"desc": "Haste recharges every play instead of once a drive.", "per": "Capstone"},
+	]},
 ]
 
 const QB_SKILL_TREE := [
@@ -82,8 +94,8 @@ const QB_SKILL_TREE := [
 			"desc": "Even more zip on every throw.", "per": "+6% throw speed"},
 		{"id": "bomb_squad", "name": "BOMB SQUAD", "max": 1, "req": "deep_shot", "row": 2, "col": -1,
 			"desc": "Ultimate: deep routes go 4 yds deeper and receivers run 10% faster.", "per": "Ultimate"},
-		{"id": "heavens_arrow", "name": "HEAVEN'S ARROW", "max": 1, "req": "frozen_rope", "row": 2, "col": 1,
-			"desc": "Ultimate: your passes can never be intercepted.", "per": "Ultimate"},
+		{"id": "heavens_arrow", "name": "HEAVEN'S ARROW", "max": 1, "req": "bomb_squad", "row": 3, "col": 0,
+			"desc": "Capstone: your passes can never be intercepted.", "per": "Capstone"},
 	]},
 	{"id": "accuracy", "name": "ACCURACY", "color": "#5fe8ff", "nodes": [
 		{"id": "touch", "name": "Touch", "max": 5, "req": "", "row": 0, "col": 0,
@@ -106,10 +118,22 @@ const QB_SKILL_TREE := [
 			"desc": "Pass rushers take longer to reach you.", "per": "-7% rusher speed"},
 		{"id": "quick_feet", "name": "Quick Feet", "max": 3, "req": "escape_artist", "row": 1, "col": 1,
 			"desc": "Your jukes recharge faster.", "per": "-10% juke cooldown"},
-		{"id": "unstoppable", "name": "SLIPPERY", "max": 1, "req": "pocket_presence", "row": 2, "col": -1,
-			"desc": "Ultimate: the first tackle or sack attempt each play always fails.", "per": "Ultimate"},
+		{"id": "unstoppable", "name": "SLIPPERY", "max": 1, "req": "phantom_step", "row": 3, "col": 0,
+			"desc": "Capstone: the first tackle or sack attempt each DRIVE always fails.", "per": "Capstone"},
 		{"id": "phantom_step", "name": "HOUDINI", "max": 1, "req": "quick_feet", "row": 2, "col": 1,
 			"desc": "Ultimate: one juke hits every defender within 4 yards, +25% whiff chance.", "per": "Ultimate"},
+	]},
+	{"id": "powers", "name": "POWERS", "color": "#c77dff", "nodes": [
+		{"id": "blink_range", "name": "Blink Training", "max": 3, "req": "", "row": 0, "col": 0,
+			"desc": "Blink takes you farther. At the start it barely moves you.", "per": "+1 yd blink distance"},
+		{"id": "blink_charge", "name": "Blink Recharge", "max": 2, "req": "blink_range", "row": 1, "col": -1,
+			"desc": "Rank 1: Blink refreshes every drive instead of once a game. Rank 2: +1 Blink per drive.", "per": "faster Blink"},
+		{"id": "haste_train", "name": "Haste Training", "max": 3, "req": "blink_range", "row": 1, "col": 1,
+			"desc": "Haste lasts longer and goes faster.", "per": "+0.4s Haste, +5% Haste speed"},
+		{"id": "blink_master", "name": "BLINK MASTER", "max": 1, "req": "blink_charge", "row": 2, "col": -1,
+			"desc": "Blink goes 2 more yards and stuns everyone you blink past.", "per": "Capstone"},
+		{"id": "second_wind", "name": "SECOND WIND", "max": 1, "req": "haste_train", "row": 2, "col": 1,
+			"desc": "Haste recharges every play instead of once a drive.", "per": "Capstone"},
 	]},
 ]
 
