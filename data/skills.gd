@@ -84,6 +84,22 @@ const SKILL_TREE := [
 		{"id": "second_wind", "name": "SECOND WIND", "max": 1, "req": "haste_train", "row": 2, "col": 1,
 			"desc": "Haste recharges every play instead of once a drive.", "per": "Capstone"},
 	]},
+	{"id": "ki", "name": "KI", "color": "#ffd23f", "nodes": [
+		{"id": "ki_control", "name": "Ki Control", "max": 3, "req": "", "row": 0, "col": 0,
+			"desc": "Your Ki Blast (key 4) locks onto the closest defender. This makes it fly farther and hit bigger.", "per": "+1.5 yd range, +12% blast size"},
+		{"id": "ki_power", "name": "Ki Power", "max": 3, "req": "ki_control", "row": 1, "col": -1,
+			"desc": "The explosion blows up everyone around the target, and they stay down longer.", "per": "+0.6 yd splash, +0.3s knockdown"},
+		{"id": "ki_focus", "name": "Ki Focus", "max": 3, "req": "ki_control", "row": 1, "col": 1,
+			"desc": "Your blasts already lock onto the closest defender. This makes them fly faster and turn even harder.", "per": "+20% speed, sharper tracking"},
+		{"id": "ki_volley", "name": "Ki Volley", "max": 2, "req": "ki_power", "row": 2, "col": -1,
+			"desc": "Fire a rapid barrage instead of a single blast.", "per": "+1 blast per volley"},
+		{"id": "ki_pierce", "name": "Piercing Ki", "max": 2, "req": "ki_focus", "row": 2, "col": 1,
+			"desc": "Blasts punch straight through defenders and keep going.", "per": "+1 defender hit"},
+		{"id": "spirit_cannon", "name": "SPIRIT CANNON", "max": 1, "req": "ki_volley", "row": 3, "col": -1,
+			"desc": "HOLD 4 to charge, release to fire a giant beam that blows away everyone in its path. Once per drive.", "per": "Capstone: the beam"},
+		{"id": "super_aura", "name": "SUPER AURA", "max": 1, "req": "ki_pierce", "row": 3, "col": 1,
+			"desc": "Every Ki Blast flares a golden aura: +15% speed for 1.5s.", "per": "Capstone: golden aura"},
+	]},
 ]
 
 const QB_SKILL_TREE := [
@@ -140,6 +156,7 @@ const QB_SKILL_TREE := [
 ]
 
 const ABILITIES := [
+	{"id": "ki", "key": KEY_4, "label": "4", "name": "Ki Blast", "cost": 10.0},
 	{"id": "blink", "key": KEY_5, "label": "5", "name": "Blink Step", "cost": 30.0},
 	{"id": "shock", "key": KEY_6, "label": "6", "name": "Shockwave", "cost": 45.0},
 	{"id": "haste", "key": KEY_7, "label": "7", "name": "Haste", "cost": 25.0},

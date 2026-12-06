@@ -2026,6 +2026,8 @@ func run_speed() -> float:
 		spd *= 0.6   # high-stepping: show-off speed, not real speed
 	if haste_t > 0.0:
 		spd *= haste_mult()
+	if ki_aura_t > 0.0 and rank("super_aura") > 0:
+		spd *= 1.15
 	if burst_timer > 0.0:
 		spd *= 1.25
 	spd *= speed_mult_extra()
@@ -4467,7 +4469,7 @@ func refresh_tree() -> void:
 		tabs.add_child(tab)
 	mv.add_child(tabs)
 
-	var gw := 600.0
+	var gw := maxf(600.0, 136.0 * float(tree.size()))   # 5 paths for RBs (KI added)
 	var graph := Control.new()
 	graph.custom_minimum_size = Vector2(gw, 440)
 	mv.add_child(graph)
@@ -6182,11 +6184,13 @@ var move_used_drive := -1
 func opp_star_move() -> String:
 	if in_camp or league_teams.is_empty() or drill_kind != "":
 		return ""
+	# No SUPER SPEED stars in the Iron League (for now)
+	var rot: Array = STAR_MOVE_ROT if league_idx > 0 else ["fireball", "clone", "fumble"]
 	if playoff_stage == "" and schedule.size() > 0:
 		for w in GAMES_PER_SEASON:
 			if my_opponent(w) == opp_team_idx:
-				return String(STAR_MOVE_ROT[w % STAR_MOVE_ROT.size()])
-	return String(STAR_MOVE_ROT[opp_team_idx % STAR_MOVE_ROT.size()])
+				return String(rot[w % rot.size()])
+	return String(rot[opp_team_idx % rot.size()])
 
 
 ## Called every snap after the star is placed: trigger the move, and put the clones on the field.
@@ -7088,6 +7092,7 @@ func features_process(delta: float) -> void:
 	update_hub()
 	update_star_moves(delta)
 	update_shockwave()
+	update_ki(delta)
 	update_fx(delta)
 	crowd_hype = maxf(crowd_hype - real * 0.25, 0.15 if state in ["play", "pre_snap", "after_play"] else 0.05)
 	if crowd_mat:
@@ -9328,7 +9333,7 @@ var trail_t := 0.0
 
 
 func build_sfx() -> void:
-	for kind in ["smack", "hit", "whoosh", "chime", "roar", "catch", "spiral", "buzz", "bark", "shatter"]:
+	for kind in ["smack", "hit", "whoosh", "chime", "roar", "catch", "spiral", "buzz", "bark", "shatter", "ki", "ki_boom", "ki_charge", "ki_beam"]:
 		sfx_streams[kind] = synth(kind)
 	for i in 8:
 		var p := AudioStreamPlayer.new()
@@ -9350,7 +9355,8 @@ func play_sfx(kind: String, pitch_var: float = 0.08, vol_db: float = 0.0) -> voi
 
 func synth(kind: String) -> AudioStreamWAV:
 	var rate := 22050
-	var dur: float = {"smack": 0.45, "hit": 0.3, "whoosh": 0.32, "chime": 1.1, "roar": 2.4, "catch": 0.16, "spiral": 0.7, "buzz": 1.4, "bark": 0.22, "shatter": 1.1}[kind]
+	var dur: float = {"smack": 0.45, "hit": 0.3, "whoosh": 0.32, "chime": 1.1, "roar": 2.4, "catch": 0.16, "spiral": 0.7, "buzz": 1.4, "bark": 0.22, "shatter": 1.1,
+		"ki": 0.55, "ki_boom": 0.9, "ki_charge": 1.3, "ki_beam": 1.6}[kind]
 	var n := int(rate * dur)
 	var data := PackedByteArray()
 	data.resize(n * 2)
@@ -9410,6 +9416,33 @@ func synth(kind: String) -> AudioStreamWAV:
 			"spiral":
 				lp = lerpf(lp, noise, 0.15)
 				s = lp * sin(PI * t / dur) * 0.9 * (0.6 + 0.4 * sin(TAU * 18.0 * t))
+			"ki":
+				# energy shot: a fast rising zap with a buzzy core and a hissy tail
+				var f1 := 220.0 + 1400.0 * (1.0 - exp(-t * 9.0))
+				ph += TAU * f1 / rate
+				lp = lerpf(lp, noise, 0.5)
+				var env2 := minf(t / 0.015, 1.0) * exp(-t * 6.0)
+				s = (tanh(sin(ph) * 3.0) * 0.45 + sin(ph * 0.5) * 0.3 + lp * 0.35) * env2
+			"ki_boom":
+				# energy explosion: bright crack, then a deep rumble
+				ph += TAU * (40.0 + 120.0 * exp(-t * 10.0)) / rate
+				lp = lerpf(lp, noise, 0.2)
+				lp2 = lerpf(lp2, lp, 0.2)
+				s = noise * exp(-t * 40.0) * 0.7 + sin(ph) * exp(-t * 4.5) * 0.8 + lp2 * 2.2 * exp(-t * 3.0)
+				s = tanh(s * 1.3) * 0.9
+			"ki_charge":
+				# power-up hum rising in pitch, with crackles
+				var f2 := 90.0 + 260.0 * t / dur
+				ph += TAU * f2 / rate
+				lp = lerpf(lp, noise, 0.6)
+				var crk := 0.8 if randf() < 0.004 else 0.0
+				s = (sin(ph) * 0.4 + sin(ph * 2.01) * 0.25 + sin(ph * 3.0) * 0.12) * minf(t / 0.2, 1.0) + lp * 0.12 + crk
+			"ki_beam":
+				ph += TAU * (70.0 + 10.0 * sin(TAU * 6.0 * t)) / rate
+				lp = lerpf(lp, noise, 0.25)
+				lp2 = lerpf(lp2, lp, 0.3)
+				var env3 := minf(t / 0.03, 1.0) * exp(-maxf(t - 0.9, 0.0) * 4.0)
+				s = tanh((sin(ph) * 0.8 + lp2 * 2.5 + noise * 0.15) * 1.5) * env3 * 0.85
 		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 32000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
@@ -12170,13 +12203,80 @@ func prospects() -> Array:
 	return out
 
 
-func prospect_guess(q: Dictionary) -> String:
+## Scouting depth for a prospect: 0 = never seen, 1-2 = partial reports, 3 = full report.
+## Each scouting trip adds one level, so with ~1 trip per game you can only fully scout a few.
+const SCOUT_MAX := 3
+
+
+func scout_lv(id: String) -> int:
+	if drafted_ids.has(id):
+		return SCOUT_MAX
+	var v: Variant = scouted.get(id, 0)
+	if typeof(v) == TYPE_BOOL:
+		return SCOUT_MAX if bool(v) else 0   # old saves: scouted once = fully scouted
+	return clampi(int(v), 0, SCOUT_MAX)
+
+
+func scout_pips(lv: int) -> String:
+	var t := ""
+	for i in SCOUT_MAX:
+		t += "●" if i < lv else "○"
+	return t
+
+
+## The first look is often misleading: the range is centered off the truth and tightens each trip.
+func prospect_range(q: Dictionary) -> Array:
 	var o := fa_ovr(q)
+	var lvl := scout_lv(String(q["id"]))
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(String(q["id"]) + "guess")
-	var lo := clampi(o - rng.randi_range(6, 14), 1, 99)
-	var hi := clampi(o + rng.randi_range(6, 14), 1, 99)
-	return "%d-%d" % [lo, hi]
+	rng.seed = hash(String(q["id"]) + "bias")
+	var bias := rng.randi_range(-12, 12)
+	var w: int = [12, 7, 3, 0][lvl]
+	var off := int(round(float(bias) * [1.0, 0.55, 0.2, 0.0][lvl]))
+	return [clampi(o + off - w, 1, 99), clampi(o + off + w, 1, 99)]
+
+
+func prospect_guess(q: Dictionary) -> String:
+	if scout_lv(String(q["id"])) >= SCOUT_MAX:
+		return str(fa_ovr(q))
+	var r := prospect_range(q)
+	return "%d-%d" % [int(r[0]), int(r[1])]
+
+
+## Hidden ceiling, only revealed by the 3rd (full) scouting report. Drafted players start
+## that many levels higher, so it pays to know who you're picking.
+func prospect_pot(q: Dictionary) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(String(q["id"]) + "potential")
+	var r := rng.randf()
+	return "A" if r < 0.15 else ("B" if r < 0.45 else ("C" if r < 0.8 else "D"))
+
+
+func pot_bonus(p: String) -> int:
+	return {"A": 12, "B": 7, "C": 3, "D": 0}.get(p, 0)
+
+
+func pot_col(p: String) -> Color:
+	return {"A": Color(1.0, 0.82, 0.25), "B": Color(0.45, 1.0, 0.55), "C": Color(0.55, 0.8, 1.0), "D": Color(0.7, 0.7, 0.75)}.get(p, Color.WHITE)
+
+
+func stat_label(pos: String, key: String) -> String:
+	for k in pos_stats(pos):
+		if String(k[0]) == key:
+			return String(k[2]).to_lower()
+	return key
+
+
+## His best stat: what the first scouting trip tells you.
+func prospect_best_stat(q: Dictionary) -> String:
+	var best := ""
+	var bv := -1
+	for k in pos_stats(String(q["pos"])):
+		var v := rating_for(String(q["id"]), String(q["pos"]), fa_level(q), String(k[0]))
+		if v > bv:
+			bv = v
+			best = String(k[0])
+	return best
 
 
 func hub_rows() -> Array:
@@ -12264,21 +12364,33 @@ func scout_act(i: int) -> void:
 			draft_pending = false
 			drafted_ids[id] = true
 			roster.append({"id": id, "name": q["name"], "pos": q["pos"], "num": q["num"], "lv": 1})
-			mate_lv[id] = fa_level(q)
-			scouted[id] = true
+			mate_lv[id] = mini(fa_level(q) + pot_bonus(prospect_pot(q)), MAX_MATE_LEVEL)
+			scouted[id] = SCOUT_MAX
 			anime_banner("DRAFTED: %s!" % String(q["name"]).to_upper(), Color(0.5, 1.0, 0.6))
 			flash_rect.color = Color(0.7, 1.0, 0.7, 0.45)
 			play_sfx("roar", 0.1, -10.0)
 			scout_msg = "Welcome to Hearthfield, %s! He's on your bench (M to start him)." % q["name"]
-		elif scouted.has(id):
-			scout_msg = "Already scouted. The draft opens after game 9 of the season."
+		elif scout_lv(id) >= SCOUT_MAX:
+			scout_msg = "We know everything about %s already. Spend your trips on someone else." % q["name"]
 		elif scout_points <= 0:
-			scout_msg = "No scouting trips left. You get one after every game."
+			scout_msg = "No scouting trips left. You get one after every game. Choose who to watch carefully!"
 		else:
 			scout_points -= 1
-			scouted[id] = true
+			var nl := scout_lv(id) + 1
+			scouted[id] = nl
 			flash_rect.color = Color(0.6, 0.85, 1.0, 0.35)
-			scout_msg = "Report's in on %s: OVR %d. %s" % [q["name"], fa_ovr(q), "A real gem!" if fa_ovr(q) >= 60 else ("Solid prospect." if fa_ovr(q) >= 50 else "Needs work.")]
+			play_sfx("chime", 0.05, -6.0)
+			match nl:
+				1:
+					var bs := prospect_best_stat(q)
+					scout_msg = "First look at %s: somewhere around OVR %s. His best trait is %s. Could be off though; one game is one game." % [
+						q["name"], prospect_guess(q), stat_label(String(q["pos"]), bs)]
+				2:
+					scout_msg = "Second trip on %s: OVR %s, and I've got his full stat sheet now. One more look and I'll know his ceiling." % [q["name"], prospect_guess(q)]
+				_:
+					var pt := prospect_pot(q)
+					scout_msg = "Full report on %s: OVR %d, POTENTIAL %s. %s" % [q["name"], fa_ovr(q), pt,
+						{"A": "That's a future star. Draft him!", "B": "He's going to grow into a good one.", "C": "He's about what you see.", "D": "He's close to his ceiling already."}[pt]]
 	show_scout_screen("")
 	update_scout_alert()
 
@@ -12349,7 +12461,9 @@ func show_scout_screen(_msg: String) -> void:
 	if not rows.is_empty():
 		var q: Dictionary = rows[scout_sel]
 		var id := String(q["id"])
-		var known := scout_tab < 2 or scouted.has(id) or drafted_ids.has(id)
+		var slv := SCOUT_MAX if scout_tab < 2 else scout_lv(id)
+		var known := slv >= SCOUT_MAX
+		var best_k := prospect_best_stat(q) if scout_tab >= 2 else ""
 		var lv := fa_level(q)
 		var gtex := GradientTexture2D.new()
 		var grad := Gradient.new()
@@ -12383,24 +12497,26 @@ func show_scout_screen(_msg: String) -> void:
 				mini(fa_progress(q), int(q["target"])), int(q["target"])]
 		else:
 			meta_t = "%s  #%d     %s     %s" % [q["pos"], int(q["num"]), String(q["college"]).to_upper(),
-				("LV %d     OVR %d" % [lv, fa_ovr(q)]) if known else ("SCOUT'S GUESS: OVR %s" % prospect_guess(q))]
+				("LV %d     OVR %d     POTENTIAL %s     SCOUTED %s" % [lv, fa_ovr(q), prospect_pot(q), scout_pips(slv)]) if known
+				else ("SCOUT REPORT: OVR %s     SCOUTED %s" % [prospect_guess(q), scout_pips(slv)])]
 		var meta := ui_label(meta_t, 16, Color(0.75, 0.88, 1.0), italic_font, 4)
 		meta.position = Vector2(132, 48)
 		feat.add_child(meta)
 		var sx := 132.0
 		for k in pos_stats(String(q["pos"])):
 			var val := rating_for(id, String(q["pos"]), lv, String(k[0]))
-			var sl := ui_label("%s  %s" % [String(k[2]).to_upper(), str(val) if known else "??"], 11, Color(0.88, 0.9, 0.96), null, 3)
+			var seen := slv >= 2 or (slv == 1 and String(k[0]) == best_k)
+			var sl := ui_label("%s  %s" % [String(k[2]).to_upper(), str(val) if seen else "??"], 11, Color(0.88, 0.9, 0.96), null, 3)
 			sl.position = Vector2(sx, 76)
 			feat.add_child(sl)
-			var pb := ui_bar(rating_col(val) if known else Color(0.35, 0.38, 0.45), 130, 6)
+			var pb := ui_bar(rating_col(val) if seen else Color(0.35, 0.38, 0.45), 130, 6)
 			pb.max_value = 99
-			pb.value = val if known else 0
+			pb.value = val if seen else 0
 			pb.position = Vector2(sx, 96)
 			feat.add_child(pb)
 			sx += 150
 		var nd: Array = need_text(String(q["pos"]), lv)
-		var ndl := ui_label(String(nd[0]) if known else "Scout him to see where he fits", 14, Color(0.5, 0.95, 0.6) if (known and bool(nd[1])) else Color(0.75, 0.78, 0.88), null, 4)
+		var ndl := ui_label(String(nd[0]) if slv >= 2 else "Scout him %s to see where he fits" % ("twice" if slv == 0 else "again"), 14, Color(0.5, 0.95, 0.6) if (slv >= 2 and bool(nd[1])) else Color(0.75, 0.78, 0.88), null, 4)
 		ndl.size = Vector2(360, 24)
 		ndl.position = Vector2(W - 380, 14)
 		ndl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -12430,7 +12546,8 @@ func show_scout_screen(_msg: String) -> void:
 		var id2 := String(q2["id"])
 		var sel := i == scout_sel
 		var on_team := signed.has(id2) or drafted_ids.has(id2)
-		var known2 := scout_tab < 2 or scouted.has(id2) or drafted_ids.has(id2)
+		var slv2 := SCOUT_MAX if scout_tab < 2 else scout_lv(id2)
+		var known2 := slv2 >= SCOUT_MAX
 		var row := ColorRect.new()
 		row.color = Color(0.62, 0.07, 0.09) if sel else (Color(0.07, 0.1, 0.18) if i % 2 == 0 else Color(0.05, 0.065, 0.11))
 		row.size = Vector2(W, rh - 2)
@@ -12456,16 +12573,19 @@ func show_scout_screen(_msg: String) -> void:
 				status = "DRAFTED"
 				scol = Color(0.5, 1.0, 0.6)
 			elif draft_pending:
-				status = "DRAFT HIM" if known2 else "DRAFT (UNSCOUTED)"
+				status = ("DRAFT  POT " + prospect_pot(q2)) if known2 else ("DRAFT  " + scout_pips(slv2))
 				scol = Color(0.5, 1.0, 0.6)
 			elif known2:
-				status = "SCOUTED"
+				status = "%s  POT %s" % [scout_pips(slv2), prospect_pot(q2)]
+				scol = pot_col(prospect_pot(q2))
+			elif slv2 > 0:
+				status = scout_pips(slv2) + ("  SCOUT AGAIN" if scout_points > 0 else "")
 				scol = Color(0.45, 0.8, 1.0)
 			else:
-				status = "SCOUT (1 TRIP)" if scout_points > 0 else "NOT SCOUTED"
+				status = scout_pips(0) + ("  SCOUT (1 TRIP)" if scout_points > 0 else "")
 				scol = GOLD_TXT if scout_points > 0 else Color(0.6, 0.65, 0.78)
 		var cells: Array = [str(i + 1), String(q2["name"]), String(q2["pos"]), str(lv2) if known2 else "?",
-			str(fa_ovr(q2)) if known2 else prospect_guess(q2)]
+			prospect_guess(q2) if scout_tab >= 2 else str(fa_ovr(q2))]
 		if scout_tab < 2:
 			cells.append_array([fa_goal_text(q2), status])
 		else:
@@ -12507,7 +12627,7 @@ func show_scout_screen(_msg: String) -> void:
 		elif draft_pending:
 			say = "Season's over. Draft day! Pick ONE prospect. Scouted guys are a safer bet."
 		else:
-			say = "One prospect at every position. Scout one between each game to see what he's really got. After game 9, you pick one."
+			say = "You get one scouting trip per game. Each player can be watched up to 3 times: the more we look, the truer the read. Choose wisely; after game 9 you pick one."
 	scout_say = ui_label("INES ORTEGA:  \"%s\"" % say, 16, Color(0.95, 0.9, 0.75), italic_font, 4)
 	scout_say.position = Vector2(x0, vp.y - 62)
 	scout_say.size = Vector2(W, 24)
@@ -14140,6 +14260,18 @@ func try_ability(k: int) -> bool:
 		if aid == "shock" and not shock_unlocked():
 			popup(pos, "Shockwave is locked: RBs unlock it deep in the POWER skill path" if career_pos == "RB" else "Shockwave is a running back power", Color(1.0, 0.6, 0.35))
 			return true
+		if aid == "ki":
+			if career_pos != "RB":
+				popup(pos, "Ki Blast is a running back power", Color(1.0, 0.85, 0.3))
+				return true
+			if float(ab_cd.get("ki", 0.0)) > 0.0 or ki_charging:
+				return true
+			if rank("spirit_cannon") > 0 and not ki_beam_used:
+				ki_start_charge()   # hold to charge the beam, tap for a normal blast
+			else:
+				ab_cd["ki"] = ABILITY_CD["ki"]
+				cast_ki()
+			return true
 		if aid == "haste" and haste_used:
 			popup(pos, "Haste used " + ("this play" if rank("second_wind") > 0 else "this drive"), Color(0.5, 1.0, 0.9))
 			return true
@@ -14623,6 +14755,7 @@ func drive_start_moment() -> Dictionary:
 		blink_left = blink_charges()   # with Blink Recharge, Blink refreshes every drive
 	if rank("second_wind") <= 0:
 		haste_used = false             # Haste: once per drive
+		ki_beam_used = false           # Spirit Cannon: once per drive
 	var q := 2 if drive_num <= 1 else 4   # you play the start of the 2nd and the 4th quarter; the rest is simulated
 	var names := ["2nd Quarter", "4th Quarter"]
 	return {"title": "%s — Your Drive" % names[clampi(drive_num - 1, 0, 1)], "down": 1, "dist": FIRST_DOWN_YDS,
@@ -15969,7 +16102,7 @@ func ult_cutaway(skill: String) -> void:
 # ================================================================== BALL HOLDER, COOLDOWNS, ABILITY BAR
 
 const NO_QUEST := {"id": "none", "text": "", "xp": 0}
-const ABILITY_CD := {"shock": 12.0, "iron": 16.0}   # seconds of play time
+const ABILITY_CD := {"shock": 12.0, "iron": 16.0, "ki": 2.0}   # seconds of play time
 var ab_cd := {}
 var haste_used := false
 var ball_holder: Dictionary = {}
@@ -16020,14 +16153,14 @@ func build_ability_bar() -> void:
 	ab_root = Control.new()
 	ab_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gui_root.add_child(ab_root)
-	var kinds := ["blink", "shock", "haste"]
-	for i in 3:
+	var kinds := ["ki", "blink", "shock", "haste"]
+	for i in 4:
 		var sl := AbilitySlot.new()
 		sl.kind = kinds[i]
-		sl.key = str(5 + i)
+		sl.key = str(4 + i)
 		sl.font = head_font
 		sl.size = Vector2(56, 80)
-		sl.position = Vector2(float(i) * 60.0, 10)
+		sl.position = Vector2(float(i - 1) * 60.0, 10)
 		sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ab_root.add_child(sl)
 		ab_slots.append(sl)
@@ -16075,6 +16208,14 @@ func update_ability_bar(vp: Vector2, t: float) -> void:
 					a.frac = haste_t / haste_dur()
 				elif haste_used:
 					a.note = "NEXT PLAY"
+			"ki":
+				a.visible = career_pos == "RB"
+				var kcd: float = ab_cd.get("ki", 0.0)
+				if ki_charging:
+					a.note = "CHARGE"
+				elif kcd > 0.0:
+					a.frac = kcd / float(ABILITY_CD["ki"])
+					a.secs = kcd
 			"shock":
 				a.visible = career_pos == "RB"
 				if not shock_unlocked():
@@ -18282,3 +18423,537 @@ func save_and_quit() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		save_and_quit()
+
+
+# ================================================================== KI BLAST (running backs, key 4)
+# Tap 4: Josh thrusts his palms out and fires a crackling golden energy ball (2s cooldown).
+# It flies at the nearest defender in front of him and explodes, blasting him off his feet.
+# KI skill path: range/size, splash, speed + homing, volleys, piercing, a golden speed aura,
+# and the SPIRIT CANNON capstone: hold 4 to charge, release for a giant beam (once per drive).
+
+const KI_GOLD := Color(1.0, 0.82, 0.25)
+const KI_CORE := Color(1.0, 0.98, 0.85)
+const KI_BLUE := Color(0.45, 0.75, 1.0)
+
+var ki_shots: Array = []      # live energy balls
+var ki_fx: Array = []         # short-lived visual pieces {n, kind, t, life, ...}
+var ki_queue: Array = []      # volley shots still to fire: {t, ang}
+var ki_aura_t := 0.0
+var ki_aura: Node3D
+var ki_charging := false
+var ki_charge_t := 0.0
+var ki_charge_node: Node3D
+var ki_beam_used := false
+var ki_beam: Dictionary = {}
+
+
+func ki_mat(c: Color, a: float) -> StandardMaterial3D:
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mt.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mt.albedo_color = Color(c.r, c.g, c.b, a)
+	return mt
+
+
+func ki_sphere(r: float, c: Color, a: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 20
+	sm.rings = 10
+	mi.mesh = sm
+	mi.material_override = ki_mat(c, a)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func ki_range() -> float:
+	return 7.0 + 1.5 * rank("ki_control")
+
+
+func ki_size() -> float:
+	return 1.0 + 0.12 * rank("ki_control")
+
+
+## Heat-seeking: every blast locks onto the CLOSEST defender (any direction) and chases him.
+## With nobody in range it flies where you're steering (or straight downfield).
+func ki_closest(from: Vector2, max_d: float, skip: Dictionary) -> int:
+	var best := -1
+	var best_d := max_d
+	for i in defenders.size():
+		if skip.has(i):
+			continue
+		var dist := ((defenders[i] as Dictionary)["pos"] as Vector2).distance_to(from)
+		if dist < best_d:
+			best_d = dist
+			best = i
+	return best
+
+
+func ki_aim() -> Vector2:
+	var t := ki_closest(pos, ki_range() + 2.0, {})
+	if t >= 0:
+		var to: Vector2 = ((defenders[t] as Dictionary)["pos"] as Vector2) - pos
+		if to.length() > 0.05:
+			return to.normalized()
+	var dir := read_move_input()
+	if dir.length() < 0.2:
+		dir = vel.normalized() if vel.length() > 0.5 else Vector2(1, 0)
+	return dir.normalized()
+
+
+func hand_point(dir: Vector2) -> Vector3:
+	return Vector3(pos.x + dir.x * 0.55, 1.05, pos.y + dir.y * 0.55)
+
+
+## Tap: fire (a volley if you've learned it). The cast itself: palms flash, aura flares.
+func cast_ki() -> void:
+	var dir := ki_aim()
+	var n := 1 + rank("ki_volley")
+	ki_cast_fx(dir, 1.0)
+	ki_fire_shot(dir)
+	for i in range(1, n):
+		ki_queue.append({"t": 0.11 * i, "ang": (0.16 if i % 2 == 1 else -0.16) * ceil(i / 2.0)})
+	popup(pos, ["HAA!", "KI BLAST!", "HAAA!"].pick_random() if n == 1 else "KI VOLLEY!", KI_GOLD)
+	if rank("super_aura") > 0:
+		ki_aura_t = 1.5
+		ki_build_aura()
+
+
+func ki_cast_fx(dir: Vector2, power: float) -> void:
+	var hp := hand_point(dir)
+	# palm flash
+	var fl := ki_sphere(0.35 * power, KI_CORE, 0.95)
+	fl.position = hp
+	add_child(fl)
+	ki_fx.append({"n": fl, "kind": "flash", "t": 0.0, "life": 0.18, "grow": 2.4 * power})
+	# light pop
+	var lt := OmniLight3D.new()
+	lt.light_color = KI_GOLD
+	lt.light_energy = 6.0 * power
+	lt.omni_range = 5.0
+	lt.position = hp
+	add_child(lt)
+	ki_fx.append({"n": lt, "kind": "light", "t": 0.0, "life": 0.25, "e": 6.0 * power})
+	# streaks bursting out of the hands
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.04, 0.04, 0.5)
+	for i in 10:
+		var a := randf() * TAU
+		var v := Vector3(dir.x * 4.0 + cos(a) * 3.0, randf_range(-1.0, 3.0), dir.y * 4.0 + sin(a) * 3.0)
+		spawn_fx(bm, fx_mat(KI_GOLD, true), hp, v, 0.25, 0.0, 0.0, 0.0)
+	ki_aura_t = maxf(ki_aura_t, 0.45)
+	ki_build_aura()
+	play_sfx("ki", 0.06, -2.0)
+	cam_shake = maxf(cam_shake, 0.12 * power)
+	flash_rect.color = Color(1.0, 0.95, 0.7, 0.12 * power)
+
+
+## One energy ball: white-hot core, gold shell, flickering halo, a spinning crackle ring,
+## its own light, and a comet tail of fading embers.
+func ki_fire_shot(dir: Vector2) -> void:
+	var sz := ki_size()
+	var root := Node3D.new()
+	root.position = hand_point(dir)
+	add_child(root)
+	var core := ki_sphere(0.17 * sz, KI_CORE, 1.0)
+	root.add_child(core)
+	var shell := ki_sphere(0.33 * sz, KI_GOLD, 0.65)
+	root.add_child(shell)
+	var halo := ki_sphere(0.6 * sz, Color(1.0, 0.6, 0.15), 0.22)
+	root.add_child(halo)
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.42 * sz
+	tor.outer_radius = 0.47 * sz
+	tor.rings = 24
+	tor.ring_segments = 6
+	ring.mesh = tor
+	ring.material_override = ki_mat(KI_CORE, 0.8)
+	root.add_child(ring)
+	var ring2 := MeshInstance3D.new()
+	ring2.mesh = tor
+	ring2.material_override = ki_mat(KI_BLUE, 0.6)
+	ring2.rotation = Vector3(PI * 0.5, 0, 0)
+	root.add_child(ring2)
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(1.0, 0.8, 0.35)
+	lt.light_energy = 3.5
+	lt.omni_range = 4.5
+	root.add_child(lt)
+	var spd := 20.0 * (1.0 + 0.2 * rank("ki_focus"))
+	ki_shots.append({"root": root, "shell": shell, "halo": halo, "ring": ring, "ring2": ring2, "light": lt,
+		"pos": pos + dir * 0.55, "dir": dir, "spd": spd, "dist": 0.0, "t": 0.0, "hits": {}, "pierce": rank("ki_pierce"), "sz": sz,
+		"target": ki_volley_target()})
+
+
+## Volleys spread out: each new blast takes the closest defender no other blast is chasing.
+func ki_volley_target() -> int:
+	var taken := {}
+	for s in ki_shots:
+		taken[int((s as Dictionary).get("target", -1))] = true
+	var t := ki_closest(pos, ki_range() + 2.0, taken)
+	return t if t >= 0 else ki_closest(pos, ki_range() + 2.0, {})
+
+
+func update_ki(delta: float) -> void:
+	# charging the Spirit Cannon
+	if ki_charging:
+		ki_charge_process()
+	# volley follow-ups
+	for i in range(ki_queue.size() - 1, -1, -1):
+		var qd: Dictionary = ki_queue[i]
+		qd["t"] = float(qd["t"]) - delta
+		if float(qd["t"]) <= 0.0:
+			ki_queue.remove_at(i)
+			if state == "play":
+				var base := ki_aim()
+				ki_fire_shot(base.rotated(float(qd["ang"])))
+				ki_cast_fx(base, 0.6)
+	# shots in flight
+	for i in range(ki_shots.size() - 1, -1, -1):
+		var s: Dictionary = ki_shots[i]
+		var root: Node3D = s["root"]
+		if not is_instance_valid(root):
+			ki_shots.remove_at(i)
+			continue
+		s["t"] = float(s["t"]) + delta
+		var dir: Vector2 = s["dir"]
+		# Heat-seeking: chase the locked target; if he's already been hit, lock onto the
+		# next closest defender. Ki Focus makes it turn even harder.
+		var tg := int(s.get("target", -1))
+		if tg < 0 or tg >= defenders.size() or (s["hits"] as Dictionary).has(tg):
+			tg = ki_closest(s["pos"], 9.0, s["hits"])
+			s["target"] = tg
+		if tg >= 0:
+			var to: Vector2 = ((defenders[tg] as Dictionary)["pos"] as Vector2) - (s["pos"] as Vector2)
+			if to.length() > 0.05:
+				var hk := 9.0 + 4.0 * rank("ki_focus")
+				dir = dir.slerp(to.normalized(), clampf(hk * delta, 0.0, 1.0)).normalized()
+				s["dir"] = dir
+		var step := float(s["spd"]) * delta
+		s["pos"] = (s["pos"] as Vector2) + dir * step
+		s["dist"] = float(s["dist"]) + step
+		var p: Vector2 = s["pos"]
+		root.position = Vector3(p.x, 1.0 + 0.05 * sin(float(s["t"]) * 30.0), p.y)
+		# pulsing, flickering, spinning
+		var tt := float(s["t"])
+		var sz := float(s["sz"])
+		(s["shell"] as Node3D).scale = Vector3.ONE * (1.0 + 0.15 * sin(tt * 40.0))
+		(s["halo"] as Node3D).scale = Vector3.ONE * (1.0 + 0.3 * sin(tt * 23.0) + randf_range(-0.08, 0.08))
+		(s["ring"] as Node3D).rotation = Vector3(tt * 9.0, tt * 13.0, 0)
+		(s["ring2"] as Node3D).rotation = Vector3(PI * 0.5 + tt * 7.0, 0, tt * 11.0)
+		(s["light"] as OmniLight3D).light_energy = 3.0 + randf() * 1.5
+		# comet tail
+		var em := ki_sphere(0.26 * sz, KI_GOLD if randf() < 0.7 else Color(1.0, 0.55, 0.15), 0.55)
+		em.position = root.position + Vector3(randf_range(-0.06, 0.06), randf_range(-0.06, 0.06), randf_range(-0.06, 0.06))
+		add_child(em)
+		ki_fx.append({"n": em, "kind": "ember", "t": 0.0, "life": 0.22})
+		# hits
+		var hit_any := false
+		for di in defenders.size():
+			var d: Dictionary = defenders[di]
+			if (s["hits"] as Dictionary).has(di):
+				continue
+			if (d["pos"] as Vector2).distance_to(p) < 0.75 * sz:
+				(s["hits"] as Dictionary)[di] = true
+				ki_explode(p, dir, sz, 1.0)
+				ki_knock(d, dir, 1.0)
+				hit_any = true
+				if (s["hits"] as Dictionary).size() > int(s["pierce"]):
+					s["dist"] = 999.0
+				break
+		if float(s["dist"]) >= ki_range() + 3.0:   # a little extra so it can curve to its target
+			if not hit_any and float(s["dist"]) < 900.0:
+				ki_explode(p, dir, sz * 0.6, 0.5)   # fizzles out in a small pop
+			root.queue_free()
+			ki_shots.remove_at(i)
+	# aura
+	ki_aura_t = maxf(ki_aura_t - delta, 0.0)
+	ki_update_aura()
+	# visual pieces
+	for i in range(ki_fx.size() - 1, -1, -1):
+		var e: Dictionary = ki_fx[i]
+		var n: Node3D = e["n"]
+		if not is_instance_valid(n):
+			ki_fx.remove_at(i)
+			continue
+		e["t"] = float(e["t"]) + delta
+		var k := float(e["t"]) / float(e["life"])
+		if k >= 1.0:
+			n.queue_free()
+			ki_fx.remove_at(i)
+			continue
+		match String(e["kind"]):
+			"flash":
+				n.scale = Vector3.ONE * (1.0 + float(e["grow"]) * k)
+				((n as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.95 * (1.0 - k)
+			"light":
+				(n as OmniLight3D).light_energy = float(e["e"]) * (1.0 - k)
+			"ember":
+				n.scale = Vector3.ONE * (1.0 - k)
+				((n as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.55 * (1.0 - k)
+			"boom":
+				var g := float(e["grow"])
+				n.scale = Vector3.ONE * (0.3 + g * (1.0 - pow(1.0 - k, 3.0)))
+				((n as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = float(e["a"]) * (1.0 - k)
+			"ring":
+				var g2 := float(e["grow"])
+				var rr := 0.2 + g2 * (1.0 - pow(1.0 - k, 2.0))
+				n.scale = Vector3(rr, 1.0, rr)
+				((n as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.9 * (1.0 - k)
+			"beam":
+				ki_beam_visual(e, k)
+
+
+## Explosion: white flash, gold fireball, blue shock ring on the ground, sparks, dust, light.
+func ki_explode(p: Vector2, dir: Vector2, sz: float, power: float) -> void:
+	var c3 := Vector3(p.x, 1.0, p.y)
+	var a := ki_sphere(0.5 * sz, KI_CORE, 1.0)
+	a.position = c3
+	add_child(a)
+	ki_fx.append({"n": a, "kind": "boom", "t": 0.0, "life": 0.22, "grow": 2.2 * sz * power, "a": 1.0})
+	var b := ki_sphere(0.6 * sz, KI_GOLD, 0.8)
+	b.position = c3
+	add_child(b)
+	ki_fx.append({"n": b, "kind": "boom", "t": 0.0, "life": 0.45, "grow": 3.2 * sz * power, "a": 0.8})
+	var c := ki_sphere(0.7 * sz, Color(1.0, 0.45, 0.1), 0.35)
+	c.position = c3
+	add_child(c)
+	ki_fx.append({"n": c, "kind": "boom", "t": 0.0, "life": 0.6, "grow": 4.0 * sz * power, "a": 0.35})
+	var rg := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.85
+	tor.outer_radius = 1.0
+	tor.rings = 40
+	tor.ring_segments = 6
+	rg.mesh = tor
+	rg.material_override = ki_mat(KI_BLUE.lerp(Color.WHITE, 0.3), 0.9)
+	rg.position = Vector3(p.x, 0.15, p.y)
+	add_child(rg)
+	ki_fx.append({"n": rg, "kind": "ring", "t": 0.0, "life": 0.45, "grow": (2.2 + 0.6 * rank("ki_power")) * power})
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(1.0, 0.75, 0.3)
+	lt.light_energy = 10.0 * power
+	lt.omni_range = 7.0
+	lt.position = c3
+	add_child(lt)
+	ki_fx.append({"n": lt, "kind": "light", "t": 0.0, "life": 0.4, "e": 10.0 * power})
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.05, 0.05, 0.35)
+	for i in int(18 * power):
+		var an := randf() * TAU
+		var v := Vector3(cos(an) * randf_range(3.0, 8.0) + dir.x * 3.0, randf_range(1.0, 7.0), sin(an) * randf_range(3.0, 8.0) + dir.y * 3.0)
+		spawn_fx(bm, fx_mat(KI_GOLD if randf() < 0.6 else KI_CORE, true), c3, v, randf_range(0.3, 0.6), 9.0, 0.0, 0.0)
+	dust(p, int(10 * power), 1.4, 0.2)
+	play_sfx("ki_boom", 0.08, -3.0 + 3.0 * power)
+	cam_shake = maxf(cam_shake, 0.25 * power)
+	if power >= 1.0:
+		impact(0.04)
+
+
+## Blow a defender off his feet (and, with Ki Power, everyone around him).
+func ki_knock(d: Dictionary, dir: Vector2, power: float) -> void:
+	var down := 1.1 + 0.3 * rank("ki_power")
+	var victims: Array = [d]
+	var splash := 0.6 * rank("ki_power")
+	if splash > 0.0:
+		for o in defenders:
+			if o != d and (o["pos"] as Vector2).distance_to(d["pos"]) < splash + 0.5:
+				victims.append(o)
+	for v in victims:
+		var away: Vector2 = ((v["pos"] as Vector2) - pos).normalized()
+		v["blocked"] = 0.0
+		v["stun"] = maxf(float(v["stun"]), down * power)
+		v["kb"] = (dir * 0.7 + away * 0.3).normalized() * 9.0 * power
+		v["air_v"] = 5.0 * power
+		v["air_h"] = 0.01
+	ult_add(4.0)
+	crowd_hype = minf(crowd_hype + 0.15, 1.0)
+	if victims.size() > 1:
+		popup(d["pos"], "KI BLAST x%d!" % victims.size(), KI_GOLD)
+
+
+# ---- golden aura: three flickering flame cones wrapped around Josh
+func ki_build_aura() -> void:
+	if ki_aura and is_instance_valid(ki_aura):
+		return
+	ki_aura = Node3D.new()
+	add_child(ki_aura)
+	for i in 3:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.04
+		cm.bottom_radius = 0.55 - 0.1 * i
+		cm.height = 2.5 - 0.3 * i
+		cm.radial_segments = 16
+		cm.cap_top = false
+		cm.cap_bottom = false
+		mi.mesh = cm
+		mi.material_override = ki_mat([KI_GOLD, Color(1.0, 0.95, 0.6), Color(1.0, 0.6, 0.15)][i], 0.0)
+		mi.position = Vector3(0, cm.height * 0.5, 0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ki_aura.add_child(mi)
+
+
+func ki_update_aura() -> void:
+	if ki_aura == null or not is_instance_valid(ki_aura):
+		return
+	var on := ki_aura_t > 0.0 or ki_charging
+	if not on:
+		ki_aura.queue_free()
+		ki_aura = null
+		return
+	ki_aura.position = Vector3(pos.x, 0.0, pos.y)
+	var strength := 1.0 if ki_charging else clampf(ki_aura_t / 0.45, 0.0, 1.0)
+	if ki_charging:
+		strength = 0.6 + 0.6 * clampf(ki_charge_t / 1.0, 0.0, 1.0)
+	var tnow := float(Time.get_ticks_msec()) / 1000.0
+	for i in ki_aura.get_child_count():
+		var mi := ki_aura.get_child(i) as MeshInstance3D
+		var fl := 1.0 + 0.18 * sin(tnow * (31.0 + i * 7.0)) + randf_range(-0.08, 0.08)
+		mi.scale = Vector3(fl * strength, (0.85 + 0.3 * randf()) * strength, fl * strength)
+		mi.rotation.y = tnow * (3.0 + i)
+		(mi.material_override as StandardMaterial3D).albedo_color.a = [0.35, 0.25, 0.22][i] * minf(strength, 1.0)
+	if randf() < 0.5:
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.04, 0.3, 0.04)
+		var a := randf() * TAU
+		spawn_fx(bm, fx_mat(KI_GOLD, true), Vector3(pos.x + cos(a) * 0.4, randf_range(0.1, 0.8), pos.y + sin(a) * 0.4),
+			Vector3(0, randf_range(3.0, 6.0), 0), 0.35, 0.0, 0.0, 0.0)
+
+
+# ---- SPIRIT CANNON: hold to charge (slow motion, swelling orb, rising hum), release to fire
+func ki_start_charge() -> void:
+	ki_charging = true
+	ki_charge_t = 0.0
+	Engine.time_scale = 0.35
+	ki_build_aura()
+	ki_charge_node = Node3D.new()
+	add_child(ki_charge_node)
+	var core := ki_sphere(0.2, KI_CORE, 1.0)
+	ki_charge_node.add_child(core)
+	var shell := ki_sphere(0.36, KI_BLUE, 0.6)
+	ki_charge_node.add_child(shell)
+	var halo := ki_sphere(0.6, Color(0.6, 0.85, 1.0), 0.25)
+	ki_charge_node.add_child(halo)
+	var lt := OmniLight3D.new()
+	lt.light_color = KI_BLUE
+	lt.light_energy = 3.0
+	lt.omni_range = 5.0
+	ki_charge_node.add_child(lt)
+	play_sfx("ki_charge", 0.0, -2.0)
+	popup(pos, "CHARGING...", KI_BLUE)
+
+
+func ki_charge_process() -> void:
+	var real := get_process_delta_time() / maxf(Engine.time_scale, 0.01)
+	ki_charge_t += real
+	var held := Input.is_physical_key_pressed(KEY_4) and state == "play"
+	var dir := ki_aim()
+	var k := clampf(ki_charge_t / 1.0, 0.0, 1.0)
+	if ki_charge_node and is_instance_valid(ki_charge_node):
+		ki_charge_node.position = hand_point(dir) + Vector3(0, 0.1, 0)
+		var sc := 0.4 + 1.6 * k
+		for i in ki_charge_node.get_child_count():
+			var c := ki_charge_node.get_child(i)
+			if c is MeshInstance3D:
+				(c as Node3D).scale = Vector3.ONE * sc * (1.0 + 0.15 * sin(ki_charge_t * (40.0 + i * 9.0)))
+		# energy streaks sucked into the orb
+		if randf() < 0.8:
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.03, 0.03, 0.4)
+			var a := randf() * TAU
+			var from := ki_charge_node.position + Vector3(cos(a) * 2.2, randf_range(-1.0, 1.4), sin(a) * 2.2)
+			spawn_fx(bm, fx_mat(KI_BLUE if randf() < 0.5 else KI_CORE, true), from, (ki_charge_node.position - from) * 5.0, 0.2, 0.0, 0.0, 0.0)
+	cam_shake = maxf(cam_shake, 0.06 * k)
+	if not held or ki_charge_t >= 1.4:
+		ki_charging = false
+		Engine.time_scale = 1.0
+		if ki_charge_node and is_instance_valid(ki_charge_node):
+			ki_charge_node.queue_free()
+		ki_charge_node = null
+		ab_cd["ki"] = ABILITY_CD["ki"]
+		if ki_charge_t >= 0.55 and state == "play":
+			fire_spirit_cannon(dir)
+		elif state == "play":
+			cast_ki()
+
+
+func fire_spirit_cannon(dir: Vector2) -> void:
+	ki_beam_used = true
+	var length := 26.0
+	var start := pos + dir * 0.6
+	var mid := start + dir * length * 0.5
+	var root := Node3D.new()
+	root.position = Vector3(mid.x, 1.0, mid.y)
+	add_child(root)
+	root.rotation.y = -atan2(dir.y, dir.x)
+	var parts: Array = []
+	for spec in [[0.22, KI_CORE, 1.0], [0.5, Color(0.55, 0.85, 1.0), 0.6], [0.95, KI_BLUE, 0.25], [1.45, Color(0.4, 0.6, 1.0), 0.1]]:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = float(spec[0])
+		cm.bottom_radius = float(spec[0])
+		cm.height = length
+		cm.radial_segments = 20
+		mi.mesh = cm
+		mi.material_override = ki_mat(spec[1], float(spec[2]))
+		mi.rotation.z = PI * 0.5   # lay the cylinder along +x, then the root turns it to dir
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		parts.append([mi, float(spec[2])])
+	var lt := OmniLight3D.new()
+	lt.light_color = KI_BLUE
+	lt.light_energy = 12.0
+	lt.omni_range = 12.0
+	root.add_child(lt)
+	ki_fx.append({"n": root, "kind": "beam", "t": 0.0, "life": 1.1, "parts": parts, "light": lt, "len": length})
+	# muzzle blast at the hands
+	ki_cast_fx(dir, 2.0)
+	ki_explode(start, dir, 1.6, 1.2)
+	# everyone in the lane gets blown away
+	var hit := 0
+	for d in defenders:
+		var rel: Vector2 = (d["pos"] as Vector2) - start
+		var along := rel.dot(dir)
+		var side := absf(rel.cross(dir))
+		if along > -0.5 and along < length and side < 1.7:
+			d["blocked"] = 0.0
+			d["stun"] = 2.4
+			d["kb"] = (dir * 0.8 + Vector2(-dir.y, dir.x) * signf(rel.cross(dir)) * -0.6).normalized() * 15.0
+			d["air_v"] = 9.0
+			d["air_h"] = 0.01
+			hit += 1
+			ki_explode(d["pos"], dir, 1.0, 0.7)
+	play_sfx("ki_beam", 0.0, 1.0)
+	play_sfx("roar", 0.05, -8.0)
+	anime_banner("SPIRIT CANNON!!", KI_BLUE.lerp(Color.WHITE, 0.3))
+	flash_rect.color = Color(0.85, 0.95, 1.0, 0.7)
+	cam_shake = 0.8
+	speed_amt = 1.0
+	crowd_hype = 1.0
+	Engine.time_scale = 0.3
+	slowmo_t = 0.5
+	ult_add(10.0)
+	if hit > 0:
+		popup(pos + dir * 3.0, "x%d BLOWN AWAY!" % hit, KI_BLUE)
+
+
+func ki_beam_visual(e: Dictionary, k: float) -> void:
+	var root: Node3D = e["n"]
+	# shoots out fast, holds, then thins away
+	var grow := clampf(k / 0.12, 0.0, 1.0)
+	var thin := 1.0 - clampf((k - 0.6) / 0.4, 0.0, 1.0)
+	var length := float(e["len"])
+	for pr in e["parts"]:
+		var mi: MeshInstance3D = pr[0]
+		var a0: float = pr[1]
+		var wob := 1.0 + 0.12 * sin(k * 90.0 + a0 * 10.0)
+		mi.scale = Vector3(maxf(thin * wob, 0.01), maxf(grow, 0.01), maxf(thin * wob, 0.01))
+		mi.position.x = -length * 0.5 * (1.0 - grow)
+		(mi.material_override as StandardMaterial3D).albedo_color.a = a0 * thin
+	(e["light"] as OmniLight3D).light_energy = 12.0 * thin
