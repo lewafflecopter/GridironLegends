@@ -10784,14 +10784,16 @@ func update_graphics() -> void:
 		a = 0.95
 	cloud_mat.set_shader_parameter("tint", Color(tint.r, tint.g, tint.b, a))
 	# Volumetric light beams from the stadium lights at night
-	var want_vol := night_game and state in ["pre_snap", "play", "after_play", "game_over", "review", "cutscene"]
+	# Volumetric fog and depth of field only exist in the Forward+ and Mobile renderers
+	var has_screen_space_fx := RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	var want_vol := has_screen_space_fx and night_game and state in ["pre_snap", "play", "after_play", "game_over", "review", "cutscene"]
 	if world_env.volumetric_fog_enabled != want_vol:
 		world_env.volumetric_fog_enabled = want_vol
 		world_env.volumetric_fog_density = 0.008
 		world_env.volumetric_fog_albedo = Color(0.85, 0.88, 1.0)
 		for sl in light_towers:
 			(sl as SpotLight3D).light_volumetric_fog_energy = 1.6
-	cam_attr.dof_blur_far_enabled = state == "cutscene"
+	cam_attr.dof_blur_far_enabled = has_screen_space_fx and state == "cutscene"
 
 
 func restore_adjustments() -> void:
