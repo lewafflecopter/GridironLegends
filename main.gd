@@ -16,6 +16,7 @@ const AbilitySlot = preload("res://ui/ability_slot.gd")
 const Sunburst = preload("res://ui/sunburst.gd")
 const FlashField = preload("res://ui/flash_field.gd")
 const TownMap = preload("res://ui/town_map.gd")
+const PlaceArt = preload("res://ui/place_art.gd")
 ## Gridiron Legends — 3D prototype
 ## You play key moments ("bits and pieces") of each game as a running back.
 ## Your four stats change what happens on every carry. Level up, spend points,
@@ -1196,6 +1197,7 @@ func start_career(p: String) -> void:
 	draft_pending = false
 	draft_class = 0
 	tips_seen = {}
+	camp_played = false
 	if p == "QB":
 		stats = {"arm": 1, "accuracy": 1, "mobility": 1, "vision": 1}
 	else:
@@ -1242,7 +1244,7 @@ func toggle_controls_help() -> void:
 
 func field_controls() -> String:
 	if career_pos == "QB":
-		return "Move: WASD   Throw: 1-4 (tap = lob, hold = bullet)   FIELD GENERAL: G   BALL CONTROL: Shift (ball in the air, once per game)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
+		return "Move: WASD   Throw: 1-4 " + ("(pauses: pick pass + aim)" if throw_pick else "(tap = lob, hold = bullet)") + "   FIELD GENERAL: G   BALL CONTROL: Shift (ball in the air, once per game)   Run: 1 Spin  2 Truck   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 	return "Move: WASD   Spin: 1   Truck: 2   Skills: 5 6 7   Taunt: 8   Ult: 9   Camera: C   Snap: Enter   Team: M   Stats: K   Build: P   Tree: T"
 
 
@@ -1252,6 +1254,7 @@ func skill_tree() -> Array:
 
 func start_camp() -> void:
 	in_camp = true
+	camp_played = true
 	review_shown = false
 	levelup_seen = false
 	var m: Dictionary = (QB_CAMP_MOMENT if career_pos == "QB" else CAMP_MOMENT).duplicate()
@@ -1434,6 +1437,9 @@ func advance() -> void:
 
 
 func next_game() -> void:
+	if in_camp and not camp_played:
+		start_camp()   # first trip to the Stadium: training camp
+		return
 	if in_camp:
 		in_camp = false
 		start_game()
@@ -1655,6 +1661,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if state == "menu" and k == KEY_6:
 		start_lab()
 		return
+	if state == "menu" and k == KEY_7:
+		start_lab(true)
+		return
 	if k == KEY_H and state not in ["menu", "name_entry"]:
 		toggle_controls_help()
 		return
@@ -1687,6 +1696,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k == KEY_ESCAPE or k == KEY_BACKSPACE:
 			close_league_pick()
 			show_menu()
+		return
+	if state == "town" and hub_key_blocked(k):
 		return
 	if features_input(k):
 		return
@@ -1776,6 +1787,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			refresh_stats()
 		elif k == KEY_K or k == KEY_ESCAPE:
 			close_stats()
+		return
+	if state == "practice_menu":
+		practice_input(k)
 		return
 	if state == "scout":
 		if k == KEY_LEFT or k == KEY_A or k == KEY_Q:
@@ -2001,7 +2015,7 @@ func _process_rest(delta: float) -> void:
 		update_town(delta)
 	if state == "replay":
 		replay_process(delta)
-	if state == "town" or state == "dialog" or state == "scout" or state == "bonds":
+	if state == "town" or state == "dialog" or state == "scout" or state == "bonds" or state == "practice_menu":
 		update_town(delta)
 	else:
 		sync_figures(delta)
@@ -2019,7 +2033,7 @@ func _process_rest(delta: float) -> void:
 	controls.position = Vector2(get_viewport().get_visible_rect().size.x - controls.size.x - 16.0, 12.0)
 	if gui_root and gui_root.visible:
 		controls.position.y = 92.0   # sit under the scoreboard
-	controls.visible = controls.text != "" and not dialog_label.visible
+	controls.visible = controls.text != "" and not dialog_label.visible and not (state in ["town", "practice_menu"])
 	if speaker_plate and speaker_plate.visible and not dialog_label.text.begins_with("\n"):
 		speaker_plate.visible = false   # the box is showing something other than a cutscene line
 	if center.visible:
@@ -4035,10 +4049,7 @@ func qb_throw(key: int) -> void:
 	give_ball({})   # it's in the air now
 	var arm := stat_val("arm")
 	var acc := stat_val("accuracy")
-	var ball_speed := 16.0 + arm * 0.12
-	ball_speed *= 1.0 + 0.05 * rank("strong_arm") + 0.06 * rank("frozen_rope")
-	# Tap = soft lob, hold = bullet
-	ball_speed *= lerpf(0.62, 1.35, throw_power)
+	var ball_speed := pass_speed(throw_power)
 	var rp: Vector2 = r["pos"]
 	var flight := maxf(pos.distance_to(rp) / ball_speed, 0.35)
 	var land := rp + (r["vel"] as Vector2) * flight
@@ -7001,7 +7012,7 @@ const SAVE_KEYS := ["stats", "level", "xp", "points", "gold", "mate_lv", "lineup
 	"your_finish", "loot_items", "loot_counter", "trophies", "drill_best", "rival", "rival_team", "rival_w",
 	"rival_l", "ult", "awards_done_season", "interview_done", "games_played", "park_done",
 	"bonds", "bond_week", "bond_perks", "story_seen", "tips_seen", "mate_scale",
-	"scouted", "scout_points", "draft_pending", "draft_class", "drafted_ids"]
+	"scouted", "scout_points", "draft_pending", "draft_class", "drafted_ids", "camp_played"]
 
 var town_save_t := 0.0
 
@@ -7041,6 +7052,7 @@ func menu_text() -> String:
 	t += "[1]  NEW CAREER\nA disgraced star. A one-year ban. One last shot at a legend."
 	t += "\n\n[2]  PLAY NOW\nPick a league and go straight to a game on the field."
 	t += "\n\n[6]  FIELD GENERAL LAB\nQB practice: freeze the play and draw your receivers' routes."
+	t += "\n[7]  MAXED QB LAB  (999 arm, 999 accuracy)"
 	t += "\n\n[4]  SETTINGS        [5]  EXIT GAME"
 	if not sv.is_empty():
 		t += "\n\n(Starting a new career overwrites your save.)"
@@ -7051,6 +7063,7 @@ func continue_career() -> void:
 	var sv := save_info()
 	if sv.is_empty():
 		return
+	camp_played = true   # older saves had no such step
 	for k in sv:
 		if k in SAVE_KEYS:
 			set(k, sv[k])
@@ -8272,6 +8285,14 @@ func build_town_extras() -> void:
 
 func on_town_arrive() -> void:
 	set_music("town", -9.0, 2.0)
+	var nu := hub_new_unlock()
+	if not nu.is_empty() and not tips_seen.has("open_" + String(nu[1])):
+		tips_seen["open_" + String(nu[1])] = true
+		if String(nu[1]) != "BONDS":
+			hub_sel = String(nu[1])
+		popup_hub_note("NEW: " + title_case(String(nu[2])))
+		var bn := String(nu[2]) + " OPEN"
+		get_tree().create_timer(0.4).timeout.connect(func(): anime_banner(bn, Color(1.0, 0.6, 0.55)))
 	goku_petted = false
 	goku_pos = town_pos + Vector2(1.6, 1.4)
 	set_controls(controls_src + "   Pet Goku: F   Bonds: B")
@@ -9943,9 +9964,10 @@ func tutorial_return() -> void:
 		c.queue_free()
 	defenders.clear()
 	rb_fig = {}
-	los_line.visible = true
-	set_controls(field_controls())
-	start_camp()
+	camp_played = false
+	hub_sel = "stadium"
+	hub_focus = "map"
+	go_to_town()   # introduce the campus map; the Stadium starts training camp
 
 
 
@@ -12769,10 +12791,9 @@ func show_scout_screen(_msg: String) -> void:
 			say = "Season's over. Draft day! Pick ONE prospect. Scouted guys are a safer bet."
 		else:
 			say = "You get one scouting trip per game. Each player can be watched up to 3 times: the more we look, the truer the read. Choose wisely; after game 9 you pick one."
-	scout_say = ui_label("INES ORTEGA:  \"%s\"" % say, 16, Color(0.95, 0.9, 0.75), italic_font, 4)
-	scout_say.position = Vector2(x0, vp.y - 62)
-	scout_say.size = Vector2(W, 24)
-	scout_say.clip_text = true
+	scout_say = ui_label("INES ORTEGA:  \"%s\"" % say, 15, Color(0.95, 0.9, 0.75), italic_font, 4)
+	var ssh := wrap_label(scout_say, W)
+	scout_say.position = Vector2(x0, vp.y - 38 - ssh)
 	scout_root.add_child(scout_say)
 	var foot := ui_label("A / D  page     W / S  player     ENTER  %s     E  leave" % ("sign (when his goal is done)" if scout_tab < 2 else ("draft" if draft_pending else "scout")),
 		14, Color(0.6, 0.66, 0.8), null, 3)
@@ -12791,6 +12812,224 @@ func update_scout_alert() -> void:
 	scout_alert.visible = any
 
 
+# ================================================================== PRACTICE FIELD (Weight Room + Drills in one place)
+# Styled like the Scout's Office report.
+
+var prac_root: Control
+var prac_sel := 0
+var prac_msg := ""
+const PRAC_ROWS := [
+	["WEIGHT ROOM", "train", "+1 STAT POINT", "Lift with the team. Spend the point in Build Player (P) to raise a stat."],
+	["PRACTICE DRILLS", "practice", "+60 XP  •  +10% STATS NEXT GAME", "Run plays with the starters. The game-day boost stacks up to +30%."],
+]
+
+
+func open_practice() -> void:
+	state = "practice_menu"
+	moves_label.hide()
+	prac_msg = ""
+	tips_seen["practice_seen"] = true
+	show_practice()
+
+
+func close_practice() -> void:
+	if prac_root:
+		prac_root.queue_free()
+	prac_root = null
+	state = "town"
+	hub_dirty = true
+
+
+func practice_input(k: int) -> void:
+	match k:
+		KEY_W, KEY_UP:
+			prac_sel = (prac_sel - 1 + PRAC_ROWS.size()) % PRAC_ROWS.size()
+			prac_msg = ""
+			show_practice()
+		KEY_S, KEY_DOWN:
+			prac_sel = (prac_sel + 1) % PRAC_ROWS.size()
+			prac_msg = ""
+			show_practice()
+		KEY_1, KEY_2:
+			practice_act(k - KEY_1)
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			practice_act(prac_sel)
+		KEY_E, KEY_ESCAPE, KEY_Q:
+			close_practice()
+
+
+func practice_act(i: int) -> void:
+	if i < 0 or i >= PRAC_ROWS.size():
+		return
+	prac_sel = i
+	if energy <= 0:
+		prac_msg = "You're out of energy for this week. Play your next game and it refills to %d." % MAX_ENERGY
+		play_sfx("buzz", 0.05, -10.0)
+	else:
+		var kind := String(PRAC_ROWS[i][1])
+		do_activity(kind)
+		if kind == "train":
+			prac_msg = "Good lift. You've got a stat point: spend it in Build Player (P). %d energy left." % energy
+		else:
+			prac_msg = "Sharp work. That carries over to Saturday. %d energy left." % energy
+	show_practice()
+
+
+func show_practice() -> void:
+	if prac_root:
+		prac_root.queue_free()
+	var vp := get_viewport().get_visible_rect().size
+	prac_root = Control.new()
+	prac_root.size = vp
+	ui_layer.add_child(prac_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.06, 0.95)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prac_root.add_child(dim)
+	var W := minf(1180.0, vp.x - 60.0)
+	var x0 := (vp.x - W) * 0.5
+	var y := 22.0
+	var title := ui_label("PRACTICE FIELD", 40, Color.WHITE, head_font, 6)
+	title.position = Vector2(x0, y)
+	prac_root.add_child(title)
+	var pips := ""
+	for e in MAX_ENERGY:
+		pips += ("■ " if e < energy else "□ ")
+	var right := ui_label("ENERGY  %s %d/%d     1 ENERGY PER SESSION" % [pips, energy, MAX_ENERGY], 18, GOLD_TXT, italic_font, 5)
+	right.size = Vector2(640, 30)
+	right.position = Vector2(x0 + W - 640, y + 14)
+	right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	prac_root.add_child(right)
+	y += 54
+	var rule := ColorRect.new()
+	rule.color = Color(0.7, 0.12, 0.14)
+	rule.size = Vector2(W, 2)
+	rule.position = Vector2(x0, y)
+	prac_root.add_child(rule)
+	y += 14
+	# Featured session banner
+	var r: Array = PRAC_ROWS[prac_sel]
+	var gtex := GradientTexture2D.new()
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 0.55, 0.25) if prac_sel == 0 else Color(0.35, 0.9, 0.55))
+	grad.set_color(1, Color(0.12, 0.13, 0.17))
+	gtex.gradient = grad
+	gtex.width = 256
+	gtex.height = 8
+	var fsb := StyleBoxTexture.new()
+	fsb.texture = gtex
+	var feat := Panel.new()
+	feat.add_theme_stylebox_override("panel", fsb)
+	feat.size = Vector2(W, 120)
+	feat.position = Vector2(x0, y)
+	feat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prac_root.add_child(feat)
+	var face := TextureRect.new()
+	face.texture = face_tex("coach")
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	face.size = Vector2(100, 100)
+	face.position = Vector2(14, 10)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feat.add_child(face)
+	var nm := ui_label(String(r[0]), 32, Color.WHITE, head_font, 8)
+	nm.position = Vector2(130, 8)
+	feat.add_child(nm)
+	var meta := ui_label("COST: 1 ENERGY     REWARD: %s" % String(r[2]), 16, Color(0.75, 0.88, 1.0), italic_font, 4)
+	meta.position = Vector2(132, 48)
+	feat.add_child(meta)
+	var info := ui_label(String(r[3]), 14, Color(0.88, 0.9, 0.96), null, 3)
+	info.position = Vector2(132, 78)
+	info.size = Vector2(W - 160, 24)
+	info.clip_text = true
+	feat.add_child(info)
+	var now := ui_label("YOU NOW:  %d stat point%s  •  prep boost +%d%%" % [points, "" if points == 1 else "s", int(round(prep_bonus * 100.0))],
+		14, Color(0.75, 0.78, 0.88), null, 4)
+	now.size = Vector2(380, 24)
+	now.position = Vector2(W - 400, 14)
+	now.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	feat.add_child(now)
+	y += 132
+	# Column header
+	var cols: Array = [["#", 50.0], ["SESSION", 300.0], ["COST", 150.0], ["REWARD", 420.0], ["STATUS", W - 920.0]]
+	var hb := ColorRect.new()
+	hb.color = Color(0.62, 0.64, 0.68)
+	hb.size = Vector2(W, 26)
+	hb.position = Vector2(x0, y)
+	prac_root.add_child(hb)
+	var cx := 0.0
+	for c in cols:
+		var hl := ui_label(String(c[0]), 14, Color(0.08, 0.09, 0.12), head_font, 0)
+		hl.size = Vector2(float(c[1]), 26)
+		hl.position = Vector2(cx + (6.0 if String(c[0]) != "#" else 0.0), 0)
+		hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if String(c[0]) == "#" else HORIZONTAL_ALIGNMENT_LEFT
+		hb.add_child(hl)
+		cx += float(c[1])
+	y += 28
+	for i in PRAC_ROWS.size():
+		var pr: Array = PRAC_ROWS[i]
+		var sel := i == prac_sel
+		var row := ColorRect.new()
+		row.color = Color(0.62, 0.07, 0.09) if sel else (Color(0.07, 0.1, 0.18) if i % 2 == 0 else Color(0.05, 0.065, 0.11))
+		row.size = Vector2(W, 40)
+		row.position = Vector2(x0, y)
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+		prac_root.add_child(row)
+		var ready := energy > 0
+		var cells := [str(i + 1), String(pr[0]), "1 ENERGY", String(pr[2]), "READY" if ready else "NO ENERGY"]
+		cx = 0.0
+		for ci in cols.size():
+			var col := Color.WHITE
+			if not sel:
+				if ci == 4:
+					col = GOLD_TXT if ready else Color(0.9, 0.4, 0.35)
+				elif ci == 3:
+					col = Color(0.5, 0.95, 0.6)
+			var cl := ui_label(String(cells[ci]), 17, col, italic_font, 3)
+			cl.size = Vector2(float(cols[ci][1]), 38)
+			cl.position = Vector2(cx + (6.0 if ci > 0 else 0.0), 0)
+			cl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if ci == 0 else HORIZONTAL_ALIGNMENT_LEFT
+			cl.clip_text = true
+			row.add_child(cl)
+			cx += float(cols[ci][1])
+		var idx := i
+		var rclick := func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				if prac_sel == idx:
+					practice_act(idx)
+				else:
+					prac_sel = idx
+					prac_msg = ""
+					show_practice()
+		row.gui_input.connect(rclick)
+		y += 42
+	# How energy works
+	y += 16
+	var how := ui_label("HOW ENERGY WORKS", 16, Color(1.0, 0.5, 0.45), italic_font, 3)
+	how.position = Vector2(x0, y)
+	prac_root.add_child(how)
+	var howt := ui_label("•  You get %d energy every week.\n•  Every session here costs 1 energy. Pick the one you need: a stat point, or XP and a boost for the next game.\n•  Energy refills after every game, so use it all before you head to the Stadium." % MAX_ENERGY,
+		15, Color(0.82, 0.85, 0.92), null, 3)
+	howt.position = Vector2(x0 + 4, y + 26)
+	prac_root.add_child(howt)
+	# Coach + footer
+	var say := prac_msg
+	if say == "":
+		say = "You've got %d energy left this week. Each session costs one. Lift for a stat point, or run drills for XP and an edge on game day." % energy \
+			if energy > 0 else "That's all your energy for the week. Go win a game and we'll get back at it."
+	var cs := ui_label("COACH STONE:  \"%s\"" % say, 16, Color(0.95, 0.9, 0.75), italic_font, 4)
+	var csh := wrap_label(cs, W)
+	cs.position = Vector2(x0, vp.y - 40 - csh)
+	prac_root.add_child(cs)
+	var foot := ui_label("W / S  session     ENTER or 1 / 2  train     E  leave", 14, Color(0.6, 0.66, 0.8), null, 3)
+	foot.position = Vector2(x0, vp.y - 34)
+	prac_root.add_child(foot)
+
+
 # ================================================================== HEARTHFIELD CAMPUS MAP (replaces walking around town)
 # A menu-driven hub: pick a place on the map instead of running to it.
 
@@ -12799,8 +13038,8 @@ var hub_map: Control
 var hub_hits: Array = []      # [Rect2 on screen, Callable] for mouse clicks on the map screen
 var hub_focus := "map"        # "map" or "menu" (Tab switches)
 var hub_menu_sel := 0
-const HUB_MENU := [["Interactive Map", "MAP"], ["Locker Room", "LOCKER"], ["Gear", "GEAR"], ["Bonds", "BONDS"], ["Build Player  (P)", "BUILD"],
-	["Skill Tree  (T)", "TREE"], ["Stats & Standings  (K)", "STATS"], ["Save Game", "SAVE"], ["Settings  (Esc)", "SETTINGS"], ["Save & Exit", "EXIT"]]
+const HUB_MENU := [["CAMPUS MAP", "MAP"], ["LOCKER ROOM", "LOCKER"], ["GEAR", "GEAR"], ["BONDS", "BONDS"], ["BUILD PLAYER  (P)", "BUILD"],
+	["SKILL TREE  (T)", "TREE"], ["STATS & STANDINGS  (K)", "STATS"], ["SAVE GAME", "SAVE"], ["SETTINGS  (Esc)", "SETTINGS"], ["SAVE & EXIT", "EXIT"]]
 var hub_sel := "stadium"
 var hub_dirty := true
 var locker_root: Control
@@ -12815,8 +13054,8 @@ func hub_spots() -> Array:
 	var out: Array = []
 	var scout_badge := "!" if (draft_pending or scout_points > 0 or ready_recruits() > 0) else ""
 	out.append({"key": "stadium", "title": "STADIUM", "sub": "Next: " + hub_next_short(), "pos": Vector2(0.5, 0.14), "kind": "stadium", "gold": true})
-	out.append({"key": "train", "title": "TRAINING HALL", "sub": "1 Energy · +1 Stat", "pos": Vector2(0.15, 0.31), "kind": "house", "col": Color(0.25, 0.35, 0.6)})
-	out.append({"key": "practice", "title": "PRACTICE FIELD", "sub": "1 Energy · +60 XP", "pos": Vector2(0.85, 0.3), "kind": "field"})
+	out.append({"key": "practice", "title": "PRACTICE FIELD", "sub": "Lift · Drills · 1 Energy each", "pos": Vector2(0.85, 0.3), "kind": "field",
+		"badge": "!" if energy > 0 and hub_stage() == 1 else ""})
 	out.append({"key": "drills", "title": "PROVING GROUNDS", "sub": "Mini-games · 1 Energy", "pos": Vector2(0.36, 0.37), "kind": "house", "col": Color(0.45, 0.3, 0.55)})
 	if interview_done:
 		out.append({"key": "herald", "title": "HERALD OFFICE", "sub": "Kira · Hang out", "pos": Vector2(0.64, 0.37), "kind": "house", "col": Color(0.2, 0.42, 0.45),
@@ -12863,7 +13102,7 @@ func hub_desc(key: String) -> String:
 		"train":
 			return "Lift with the team. Spend 1 energy for +1 stat point. Energy %d/%d." % [energy, MAX_ENERGY]
 		"practice":
-			return "Run drills. 1 energy: +60 XP and +10%% stats next game. Energy %d/%d." % [energy, MAX_ENERGY]
+			return "Weight Room (+1 stat point) or Drills (+60 XP, +10%% stats next game). Each costs 1 energy. Energy %d/%d." % [energy, MAX_ENERGY]
 		"drills":
 			return "Mini-games for XP and rewards. 1 energy each."
 		"herald":
@@ -12891,12 +13130,12 @@ func hub_waiting() -> Array:
 	var w: Array = []
 	if draft_pending:
 		w.append("DRAFT DAY: pick a prospect at the Scout's Office")
-	if scout_points > 0:
+	if scout_points > 0 and spot_open("scout"):
 		w.append("%d scouting trip%s available" % [scout_points, "" if scout_points == 1 else "s"])
 	if ready_recruits() > 0:
 		w.append("%d free agent%s ready to sign" % [ready_recruits(), "" if ready_recruits() == 1 else "s"])
 	for id in ["rosa", "kira"]:
-		if bond_known(id) and can_hang(id):
+		if bond_known(id) and can_hang(id) and menu_open("BONDS"):
 			w.append("%s: hang out ready" % String(BOND_CHARS[id]["name"]).split(" ")[0])
 	if points > 0:
 		w.append("%d stat point%s to spend (P)" % [points, "" if points == 1 else "s"])
@@ -12908,6 +13147,13 @@ func hub_waiting() -> Array:
 
 
 func hub_objective() -> String:
+	if hub_stage() == 0:
+		return "Head to the Stadium for training camp."
+	if hub_stage() == 1:
+		return "Use your energy at the Practice Field, then play Week 1 at the Stadium."
+	var nu := hub_new_unlock()
+	if not nu.is_empty():
+		return "New: the %s is open. Check it out!" % title_case(String(nu[2]))
 	if in_camp:
 		return "Meet your teammates in the Locker Room, then head to the Stadium."
 	if playoff_stage != "":
@@ -12934,173 +13180,510 @@ func in_drill_now() -> bool:
 	return drill_kind != ""
 
 
+# ---- Opening up the campus a little at a time
+# Stage 0: brand new career, only the Stadium (training camp) is open.
+# Stage 1: camp done: the Practice Field (and Locker Room) open before your first game.
+# Stage 2: after game 1: the Scout's Office opens.
+# Stage 3: after game 2: everything.
+var camp_played := true   # false between the tutorial and training camp (saved)
+const HUB_SLATE := Color(0.085, 0.095, 0.12, 0.97)
+const HUB_SLATE2 := Color(0.055, 0.062, 0.08, 0.97)
+const HUB_EDGE := Color(0.24, 0.26, 0.31)
+const HUB_RED := Color(0.86, 0.16, 0.16)
+
+
+func hub_stage() -> int:
+	if in_camp and not camp_played:
+		return 0
+	if in_camp:
+		return 1
+	if games_played < 2:
+		return 2
+	return 3
+
+
+## How far along the career is: 0 before camp, 1 after camp, then +1 for every game played.
+## Each step opens ONE new place, so the player isn't hit with everything at once.
+func hub_prog() -> int:
+	if in_camp:
+		return 0 if not camp_played else 1
+	return 1 + games_played
+
+
+## [progress needed, place or menu key, title, explanation]. Story places (Herald, Bakery, Rival) open when they appear.
+const HUB_UNLOCKS := [
+	[1, "practice", "PRACTICE FIELD", ""],
+	[2, "scout", "SCOUT'S OFFICE", "Scout Ines Ortega finds new players for your team.\n•  FREE AGENTS: each one sets a goal. Hit it in a game and he signs for free.\n•  SCOUTING: you earn 1 trip after every game. Each prospect can be scouted\n    3 times. Every trip sharpens his report; the 3rd shows his POTENTIAL.\n•  DRAFT DAY after game 9: pick one prospect. Scout the ones you want!"],
+	[3, "shop", "GEAR SHOP", "Spend your gold on cleats, gloves, helmets and more.\n•  Gear boosts your stats while you wear it.\n•  Put it on from GEAR in the menu (I).\n•  Every game pays gold, win or lose. Wins pay more."],
+	[4, "BONDS", "BONDS", "Get to know the people of Hearthfield.\n•  Hang out with Kira at the Herald Office and Rosa at her bakery.\n•  Coach Stone and Goku count too.\n•  Stronger bonds unlock perks that help you on game day."],
+	[5, "mug", "GOLDEN MUG", "Short on gold? Pick up a shift at the Golden Mug.\n•  1 energy = +%d gold.\n•  Gold buys gear and teammate upgrades."],
+	[6, "drills", "PROVING GROUNDS", "Mini-games that test your skills.\n•  1 energy each.\n•  Beat your best score for XP and rewards."],
+	[7, "park", "PARK", "Goku's favorite place.\n•  Pet him once a week for +3% stats next game. It's free!\n•  It builds your bond with him too."],
+	[8, "hall", "HALL OF FAME", "Every trophy and award you win ends up here. Go fill it."],
+]
+
+
+func title_case(t: String) -> String:
+	var words := t.to_lower().split(" ")
+	for i in words.size():
+		if words[i] != "":
+			words[i] = words[i].substr(0, 1).to_upper() + words[i].substr(1)
+	return " ".join(words)
+
+
+func unlock_need(key: String) -> int:
+	for u in HUB_UNLOCKS:
+		if String(u[1]) == key:
+			return int(u[0])
+	return 0
+
+
+func spot_unlock(key: String) -> int:
+	if key in ["herald", "bakery"]:
+		return unlock_need("BONDS")
+	if key == "locker":
+		return 1
+	return unlock_need(key)
+
+
+func menu_unlock(act: String) -> int:
+	match act:
+		"MAP", "SAVE", "SETTINGS", "EXIT":
+			return 0
+		"GEAR":
+			return unlock_need("shop")
+		"BONDS":
+			return unlock_need("BONDS")
+	return 1
+
+
+func spot_open(key: String) -> bool:
+	return hub_prog() >= spot_unlock(key)
+
+
+func menu_open(act: String) -> bool:
+	return hub_prog() >= menu_unlock(act)
+
+
+func unlock_note(need: int) -> String:
+	if need <= 1:
+		return "Unlocks after training camp"
+	return "Unlocks after game %d" % (need - 1)
+
+
+## The place that opened most recently (and hasn't been visited yet): [need, key, title, text] or [].
+func hub_new_unlock() -> Array:
+	var p := hub_prog()
+	for u in HUB_UNLOCKS:
+		if int(u[0]) == p and not tips_seen.has(String(u[1]) + "_seen"):
+			return u
+	return []
+
+
+func hub_locked_msg(need: int) -> void:
+	popup_hub_note("LOCKED  •  " + unlock_note(need))
+
+
+## A short note at the bottom of the map (used for "locked" messages).
+var hub_note := ""
+var hub_note_t := 0
+
+
+func popup_hub_note(t: String) -> void:
+	hub_note = t
+	hub_note_t = Time.get_ticks_msec()
+	hub_dirty = true
+
+
+## Keys that open screens from the hub: blocked until that screen is unlocked.
+func hub_key_blocked(k: int) -> bool:
+	var act := ""
+	match k:
+		KEY_L:
+			act = "LOCKER"
+		KEY_I:
+			act = "GEAR"
+		KEY_M:
+			act = "TEAM"
+		KEY_K:
+			act = "STATS"
+		KEY_T:
+			act = "TREE"
+		KEY_P:
+			act = "BUILD"
+		KEY_B:
+			act = "BONDS"
+		KEY_F:
+			if not spot_open("park"):
+				hub_locked_msg(spot_unlock("park"))
+				return true
+			return false
+	if act == "" or menu_open(act):
+		return false
+	hub_locked_msg(menu_unlock(act))
+	return true
+
+
+## The things you can do at a place: [label, action]. Action "GO" = the place itself, otherwise a HUB_MENU action.
+func hub_actions(key: String) -> Array:
+	var a: Array = []
+	match key:
+		"stadium":
+			if hub_stage() == 0:
+				a.append(["Start Training Camp", "GO"])
+			else:
+				a.append(["Enter Game" if not in_camp else "Play Week 1", "GO"])
+				a.append(["Team & Depth Chart", "TEAM"])
+				a.append(["Stats & Standings", "STATS"])
+		"practice":
+			a.append(["Open Practice Field", "GO"])
+			a.append(["Build Player", "BUILD"])
+		"drills":
+			a.append(["Play Mini-games  (1 energy)", "GO"])
+		"locker":
+			a.append(["Talk to Teammates", "GO"])
+			a.append(["Team & Depth Chart", "TEAM"])
+		"scout":
+			a.append(["Open the Scout's Office", "GO"])
+		"shop":
+			a.append(["Browse Gear", "GO"])
+			a.append(["My Gear", "GEAR"])
+		"mug":
+			a.append(["Work a Shift  (+%d gold)" % work_pay(), "GO"])
+		"hall":
+			a.append(["View Trophies", "GO"])
+		"park":
+			a.append(["Pet Goku", "GO"])
+		"bakery", "herald":
+			a.append(["Hang Out", "GO"])
+			a.append(["Bonds", "BONDS"])
+		"rival":
+			a.append(["Talk to Your Rival", "GO"])
+	return a.filter(func(e): return String(e[1]) == "GO" or menu_open(String(e[1])))
+
+
+## [title, body, button text, place key] for the box on the map that explains what just opened, or [].
+func hub_callout() -> Array:
+	if hub_stage() == 0:
+		return ["WELCOME TO HEARTHFIELD", "This campus is your home base. More of it opens up as your career grows.\nFor now, Coach Stone wants you at the STADIUM for training camp.",
+			"ENTER  Go to the Stadium", "stadium"]
+	var u := hub_new_unlock()
+	if u.is_empty():
+		return []
+	var key := String(u[1])
+	if key == "practice":
+		return ["PRACTICE FIELD OPEN", "You have %d ENERGY this week. Each session at the Practice Field costs 1:\n•  Weight Room: +1 stat point\n•  Drills: +60 XP and +10%% stats next game\nEnergy refills after every game, so use it all." % energy,
+			"ENTER  Go to the Practice Field", "practice"]
+	var body := String(u[3])
+	if key == "mug":
+		body = body % work_pay()
+	return [String(u[2]) + " OPEN", body, "ENTER  Open " + title_case(String(u[2])) if key == "BONDS" else "ENTER  Go to the " + title_case(String(u[2])), key]
+
+
+func hub_next_team() -> Dictionary:
+	if league_teams.is_empty():
+		return {}
+	if in_camp or playoff_stage != "":
+		return league_teams[opp_team_idx]
+	if week + 1 < GAMES_PER_SEASON:
+		return league_teams[my_opponent(week + 1)]
+	return {}
+
+
+func hub_next_week() -> String:
+	if in_camp:
+		return "WEEK 1"
+	if playoff_stage != "":
+		return "PLAYOFFS"
+	if week + 1 < GAMES_PER_SEASON:
+		return "WEEK %d" % (week + 2)
+	return "SEASON WRAP-UP"
+
+
+func hub_pending() -> Array:
+	match hub_stage():
+		0:
+			return ["Report to the Stadium for training camp"]
+		1:
+			var p1: Array = []
+			if energy > 0:
+				p1.append("%d energy to use at the Practice Field" % energy)
+			p1.append("Meet your teammates in the Locker Room")
+			if points > 0:
+				p1.append("%d stat point%s to spend (P)" % [points, "" if points == 1 else "s"])
+			p1.append("Play Week 1 at the Stadium")
+			return p1
+	var p2: Array = hub_waiting()
+	var nu := hub_new_unlock()
+	if not nu.is_empty():
+		p2.push_front("Check out the new " + title_case(String(nu[2])))
+	return p2
+
+
+## Word-wrap a label to a width and size it to fit its text; returns the height it needs.
+func wrap_label(l: Label, width: float) -> float:
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.clip_text = false
+	var f := l.get_theme_font("font")
+	var fs := l.get_theme_font_size("font_size")
+	var h := f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, width, fs).y + 4.0
+	l.size = Vector2(width, h)
+	return h
+
+
+## Shrink a one-line label's font until it fits the width (down to min_sz).
+func fit_label(l: Label, width: float, min_sz: int = 9) -> void:
+	var f := l.get_theme_font("font")
+	var fs := l.get_theme_font_size("font_size")
+	while fs > min_sz and f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > width:
+		fs -= 1
+	l.add_theme_font_size_override("font_size", fs)
+	l.size.x = width
+
+
+func hub_text(t: String, sz: int, col: Color, pos: Vector2, parent: Control, font: Font = null, w := 0.0) -> Label:
+	var l := ui_label(t, sz, col, font, 2)
+	l.position = pos
+	if w > 0.0:
+		l.size = Vector2(w, sz + 8)
+		fit_label(l, w)
+		l.clip_text = true
+	parent.add_child(l)
+	return l
+
+
 func build_hub() -> void:
 	hub_dirty = false
 	hub_hits = []
 	if hub_root:
 		hub_root.queue_free()
 	moves_label.hide()
+	var stage := hub_stage()
+	if not spot_open(hub_sel):
+		hub_sel = "stadium"
+	if stage == 0:
+		hub_sel = "stadium"
 	var vp := get_viewport().get_visible_rect().size
 	hub_root = Control.new()
 	hub_root.size = vp
 	ui_layer.add_child(hub_root)
 	ui_layer.move_child(hub_root, 1)
 	var bg := ColorRect.new()
-	bg.color = Color(0.02, 0.035, 0.07)
+	bg.color = Color(0.035, 0.04, 0.052)
 	bg.size = vp
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hub_root.add_child(bg)
-	var blue := Color(0.35, 0.65, 1.0)
-	# ---- top bar
-	var top := slant(Color(0.05, 0.09, 0.2, 0.97), Color(0.03, 0.05, 0.12, 0.97), Vector2(vp.x + 40, 58), false, 0.0, Color(0.2, 0.4, 0.8), 1.5)
+	var dimtxt := Color(0.55, 0.58, 0.64)
+	var soft := Color(0.8, 0.83, 0.88)
+
+	# ---- top bar: logo, slanted tabs, season / energy / gold
+	var top := slant(HUB_SLATE, HUB_SLATE2, Vector2(vp.x + 40, 54), false, 0.0, HUB_EDGE, 1.0)
 	top.position = Vector2(-20, 0)
 	hub_root.add_child(top)
-	var logo := ui_label("GRIDIRON LEGENDS", 26, Color.WHITE, italic_font, 8)
-	logo.position = Vector2(34, 12)
+	var logo := ui_label("GRIDIRON LEGENDS", 24, Color.WHITE, italic_font, 6)
+	logo.position = Vector2(34, 11)
 	top.add_child(logo)
-	var tabs := [["MAP", ""], ["TEAM", "M"], ["GEAR", "I"], ["BONDS", "B"], ["STATS", "K"], ["SKILLS", "T"]]
-	var tx := 300.0
+	var tabs := [["MAP", "MAP"], ["TEAM", "TEAM"], ["GEAR", "GEAR"], ["BONDS", "BONDS"], ["STATS", "STATS"]]
+	var tx := 290.0
 	for tb in tabs:
-		var on: bool = String(tb[0]) == "MAP"
-		var tbox := slant(Color(0.12, 0.35, 0.8) if on else Color(0.06, 0.1, 0.2), Color(0.06, 0.2, 0.55) if on else Color(0.04, 0.06, 0.13),
-			Vector2(108, 36), false, 10.0, blue if on else Color(0.2, 0.28, 0.45), 1.5)
-		tbox.position = Vector2(tx, 11)
-		tbox.mouse_filter = Control.MOUSE_FILTER_STOP
+		var act_t := String(tb[1])
+		var on: bool = act_t == "MAP"
+		var open_t := menu_open(act_t)
+		var tbox := slant(HUB_RED if on else Color(0.12, 0.13, 0.16), HUB_RED.darkened(0.35) if on else Color(0.08, 0.09, 0.11),
+			Vector2(100, 34), false, 12.0, Color(1, 0.6, 0.55) if on else HUB_EDGE, 1.0)
+		tbox.position = Vector2(tx, 10)
 		top.add_child(tbox)
-		var tl := ui_label(String(tb[0]) + ("" if String(tb[1]) == "" else "  " + String(tb[1])), 14, Color.WHITE if on else Color(0.7, 0.76, 0.9), italic_font, 3)
-		tl.size = Vector2(108, 36)
+		var tl := ui_label(String(tb[0]), 15, Color.WHITE if on else (soft if open_t else Color(0.36, 0.38, 0.43)), italic_font, 2)
+		tl.size = Vector2(100, 34)
 		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		tbox.add_child(tl)
-		var name_s := String(tb[0])
 		var tab_cb := func() -> void:
-			hub_menu(name_s)
-		hub_hits.append([Rect2(Vector2(tx - 20, 11), Vector2(108, 36)), tab_cb])
-		tx += 116
-	var info := ui_label("SEASON %d · WEEK %d     ⚡ ENERGY %d/%d     GOLD %d" % [season, mini(week + 1, GAMES_PER_SEASON), energy, MAX_ENERGY, gold], 15, Color.WHITE, italic_font, 4)
-	info.size = Vector2(420, 30)
-	info.position = Vector2(vp.x - 440, 16)
+			if act_t != "MAP":
+				hub_menu(act_t)
+		hub_hits.append([Rect2(Vector2(tx - 20, 10), Vector2(100, 34)), tab_cb])
+		tx += 104
+	var info := ui_label("SEASON %d  •  %s     ⚡ ENERGY %d/%d     GOLD %d" % [season, hub_next_week() if stage < 2 else "WEEK %d" % mini(week + 1, GAMES_PER_SEASON), energy, MAX_ENERGY, gold],
+		14, soft, italic_font, 2)
+	info.size = Vector2(440, 30)
+	fit_label(info, 440.0)
+	info.position = Vector2(vp.x - 456, 16)
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	top.add_child(info)
-	# ---- left: career card
-	var lw := 230.0
-	var card := slant(Color(0.06, 0.1, 0.22, 0.97), Color(0.03, 0.05, 0.12, 0.97), Vector2(lw, 130), false, 10.0, Color(0.2, 0.4, 0.8), 1.5)
-	card.position = Vector2(14, 72)
+
+	# ---- left column: portrait card
+	var lw := 240.0
+	var card := slant(HUB_SLATE, HUB_SLATE2, Vector2(lw, 138), false, 0.0, HUB_EDGE, 1.0)
+	card.position = Vector2(14, 64)
 	hub_root.add_child(card)
 	var face := TextureRect.new()
 	face.texture = hero_portrait if hero_portrait else face_tex("you")
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	face.size = Vector2(86, 104)
-	face.position = Vector2(12, 12)
+	face.size = Vector2(92, 118)
+	face.position = Vector2(10, 10)
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(face)
-	var cn := ui_label("JOSH  #%d" % JOSH_NUM, 17, Color.WHITE, italic_font, 4)
-	cn.position = Vector2(106, 12)
-	card.add_child(cn)
-	var cs := ui_label("%s · Season %d\nLevel %d · %d-%d" % ["Quarterback" if career_pos == "QB" else "Running Back", season, level, my_w(), my_l()], 13, Color(0.78, 0.84, 0.96), null, 3)
-	cs.position = Vector2(106, 38)
-	card.add_child(cs)
-	var xb := ui_bar(blue, 112, 8)
+	var stripe := ColorRect.new()
+	stripe.color = HUB_RED
+	stripe.size = Vector2(3, 118)
+	stripe.position = Vector2(104, 10)
+	card.add_child(stripe)
+	hub_text("JOSH  #%d" % JOSH_NUM, 19, Color.WHITE, Vector2(114, 10), card, italic_font)
+	hub_text("%s  |  LV.%d" % [career_pos, level], 14, Color(1.0, 0.55, 0.5), Vector2(114, 38), card, italic_font)
+	hub_text("SEASON %d   %d-%d" % [season, my_w(), my_l()], 13, soft, Vector2(114, 60), card)
+	var xb := ui_bar(HUB_RED, 112, 8)
 	xb.max_value = xp_to_next()
 	xb.value = xp
-	xb.position = Vector2(106, 86)
+	xb.position = Vector2(114, 92)
 	card.add_child(xb)
-	var xl := ui_label("%d / %d XP" % [xp, xp_to_next()], 11, Color(0.7, 0.78, 0.92), null, 2)
-	xl.position = Vector2(106, 98)
-	card.add_child(xl)
-	# left menu
-	var my := 216.0
+	hub_text("XP %d / %d" % [xp, xp_to_next()], 11, dimtxt, Vector2(114, 104), card)
+
+	# left menu: flat rows, red bar on the highlighted one
+	var my := 212.0
 	for mi in HUB_MENU.size():
 		var it: Array = HUB_MENU[mi]
-		var on2: bool = (hub_focus == "map" and mi == 0) or (hub_focus == "menu" and mi == hub_menu_sel)
-		var hot: bool = hub_focus == "menu" and mi == hub_menu_sel
-		var mb2 := slant(Color(0.62, 0.07, 0.09) if hot else (Color(0.75, 0.55, 0.15) if on2 else Color(0.05, 0.08, 0.17, 0.95)),
-			Color(0.35, 0.03, 0.05) if hot else (Color(0.45, 0.3, 0.05) if on2 else Color(0.03, 0.05, 0.11, 0.95)),
-			Vector2(lw, 38), false, 6.0, Color.WHITE if hot else (Color(1.0, 0.85, 0.4) if on2 else Color(0.15, 0.22, 0.38)), 2.0 if hot else 1.5)
-		mb2.position = Vector2(14, my)
-		if hot:
-			mb2.glow = 1.0
-		hub_root.add_child(mb2)
-		var ml := ui_label(String(it[0]), 15, Color.WHITE, null, 3)
-		ml.position = Vector2(18, 9)
-		mb2.add_child(ml)
 		var act := String(it[1])
+		var open_m := menu_open(act)
+		var hot: bool = (hub_focus == "menu" and mi == hub_menu_sel) or (hub_focus == "map" and act == "MAP")
+		var row := ColorRect.new()
+		row.color = Color(0.3, 0.07, 0.08, 0.95) if hot else Color(0.07, 0.078, 0.1, 0.95)
+		row.size = Vector2(lw, 36)
+		row.position = Vector2(14, my)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hub_root.add_child(row)
+		if hot:
+			var bar := ColorRect.new()
+			bar.color = HUB_RED
+			bar.size = Vector2(4, 36)
+			row.add_child(bar)
+		hub_text(String(it[0]), 14, Color.WHITE if hot else (soft if open_m else Color(0.34, 0.36, 0.41)), Vector2(16, 8), row, italic_font if hot else null,
+			lw - 24.0 if open_m else lw - 80.0)
+		if not open_m:
+			var lk := hub_text("LOCKED", 10, Color(0.4, 0.42, 0.47), Vector2(lw - 58, 11), row)
+			lk.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		var menu_cb := func() -> void:
-			hub_menu(act)
-		hub_hits.append([Rect2(Vector2(14, my), Vector2(lw, 38)), menu_cb])
-		my += 42
-	var tabhint := ui_label("TAB  menu / map", 12, Color(0.55, 0.62, 0.78), null, 2)
-	tabhint.position = Vector2(20, my + 4)
-	hub_root.add_child(tabhint)
-	# ---- right panels
-	var rw := 290.0
+			if act == "MAP":
+				hub_focus = "map"
+				hub_dirty = true
+			else:
+				hub_menu(act)
+		hub_hits.append([Rect2(Vector2(14, my), Vector2(lw, 36)), menu_cb])
+		my += 39
+
+	# ---- right column: location panel, next game, pending
+	var rw := 300.0
 	var rx := vp.x - rw - 14
 	var sp := hub_spot(hub_sel)
 	if sp.is_empty():
 		hub_sel = "stadium"
 		sp = hub_spot("stadium")
-	var p1 := slant(Color(0.06, 0.1, 0.22, 0.97), Color(0.03, 0.05, 0.12, 0.97), Vector2(rw, 210), false, 10.0, blue, 2.0)
-	p1.position = Vector2(rx, 72)
+	var acts := hub_actions(hub_sel)
+	var desc := hub_desc(hub_sel)
+	if stage == 0 and hub_sel == "stadium":
+		desc = "Coach Stone is waiting on the field. Show the team what you've got in your first practice."
+	var p1d := ui_label(desc, 13, soft, null, 2)
+	var dh := wrap_label(p1d, rw - 32)
+	var p1h := 160.0 + dh + 30.0 + 26.0 * acts.size() + 8.0
+	var p1 := slant(HUB_SLATE, HUB_SLATE2, Vector2(rw, p1h), false, 0.0, HUB_EDGE, 1.0)
+	p1.position = Vector2(rx, 64)
 	hub_root.add_child(p1)
-	var p1t := ui_label(String(sp["title"]), 22, Color.WHITE, italic_font, 5)
-	p1t.position = Vector2(18, 10)
-	p1.add_child(p1t)
-	var p1s := ui_label(String(sp["sub"]), 13, Color(0.6, 0.8, 1.0), italic_font, 3)
-	p1s.position = Vector2(20, 42)
-	p1.add_child(p1s)
-	var p1d := ui_label(hub_desc(hub_sel), 14, Color(0.88, 0.9, 0.97), null, 2)
-	p1d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	p1d.size = Vector2(rw - 36, 110)
-	p1d.position = Vector2(18, 70)
+	var art := PlaceArt.new()
+	art.size = Vector2(rw - 2, 104)
+	art.position = Vector2(1, 1)
+	art.clip_contents = true
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.set("spot", sp)
+	p1.add_child(art)
+	hub_text("LOCATION", 11, Color(1.0, 0.5, 0.45), Vector2(16, 112), p1, italic_font)
+	var ttl := "TRAINING CAMP" if stage == 0 and hub_sel == "stadium" else String(sp["title"])
+	hub_text(ttl, 22, Color.WHITE, Vector2(16, 126), p1, italic_font, rw - 30)
+	p1d.position = Vector2(16, 158)
 	p1.add_child(p1d)
-	var go := ui_label("ENTER  Go", 15, GOLD_TXT, italic_font, 4)
-	go.position = Vector2(18, 178)
-	p1.add_child(go)
-	var p2 := slant(Color(0.06, 0.1, 0.22, 0.97), Color(0.03, 0.05, 0.12, 0.97), Vector2(rw, 110), false, 10.0, blue, 1.5)
-	p2.position = Vector2(rx, 292)
+	var ay := 158.0 + dh + 18.0
+	hub_text("AVAILABLE ACTIONS", 11, Color(1.0, 0.5, 0.45), Vector2(16, ay - 4), p1, italic_font)
+	ay += 16.0
+	for ai in acts.size():
+		var a: Array = acts[ai]
+		var first := ai == 0
+		var ab := ColorRect.new()
+		ab.color = Color(0.32, 0.07, 0.08) if first else Color(0.11, 0.12, 0.15)
+		ab.size = Vector2(rw - 28, 23)
+		ab.position = Vector2(14, ay)
+		ab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p1.add_child(ab)
+		hub_text(("▶  " if first else "    ") + String(a[0]), 13, Color.WHITE if first else soft, Vector2(8, 3), ab, null, rw - 100.0 if first else rw - 44.0)
+		if first:
+			var ek := hub_text("ENTER", 10, Color(1.0, 0.7, 0.65), Vector2(rw - 80, 6), ab)
+			ek.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var aact := String(a[1])
+		var akey := hub_sel
+		var act_cb := func() -> void:
+			if aact == "GO":
+				hub_go(akey)
+			else:
+				hub_menu(aact)
+		hub_hits.append([Rect2(Vector2(rx + 14, 64 + ay), Vector2(rw - 28, 23)), act_cb])
+		ay += 26.0
+	# next game card
+	var ny := 64.0 + p1h + 8.0
+	var nt := hub_next_team()
+	var p2 := slant(HUB_SLATE, HUB_SLATE2, Vector2(rw, 84), false, 0.0, HUB_EDGE, 1.0)
+	p2.position = Vector2(rx, ny)
 	hub_root.add_child(p2)
-	var p2t := ui_label("NEXT GAME", 18, blue, italic_font, 4)
-	p2t.position = Vector2(18, 8)
-	p2.add_child(p2t)
-	var nxt := next_game_label()
-	var style_t := ""
-	if not in_camp and playoff_stage == "" and week + 1 < GAMES_PER_SEASON and not league_teams.is_empty():
-		var nt: Dictionary = league_teams[my_opponent(week + 1)]
+	hub_text("NEXT GAME  •  " + hub_next_week(), 11, Color(1.0, 0.5, 0.45), Vector2(16, 8), p2, italic_font)
+	if nt.is_empty():
+		hub_text(next_game_label(), 15, Color.WHITE, Vector2(16, 30), p2, italic_font, rw - 30)
+	else:
+		var tcol: Color = nt.get("color", Color(0.5, 0.5, 0.6))
+		var crest := Label.new()
+		var words := String(nt["name"]).split(" ")
+		crest.text = (words[0].substr(0, 1) + words[words.size() - 1].substr(0, 1)).to_upper()
+		crest.add_theme_font_size_override("font_size", 18)
+		crest.add_theme_font_override("font", italic_font)
+		crest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		crest.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = tcol.darkened(0.15)
+		csb.border_color = tcol.lightened(0.45)
+		csb.set_border_width_all(2)
+		csb.set_corner_radius_all(26)
+		crest.add_theme_stylebox_override("normal", csb)
+		crest.size = Vector2(52, 52)
+		crest.position = Vector2(14, 26)
+		p2.add_child(crest)
+		hub_text("vs  " + String(nt["name"]).to_upper(), 15, Color.WHITE, Vector2(76, 28), p2, italic_font, rw - 90)
+		var extra := ""
 		if String(nt.get("style", "")) != "" and TEAM_STYLES.has(String(nt["style"])):
-			style_t = "\nStyle: " + String(TEAM_STYLES[String(nt["style"])]["name"])
-		style_t += "\nStar: " + String(nt["star"])
-	var p2d := ui_label(nxt + style_t, 14, Color.WHITE, null, 2)
-	p2d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	p2d.size = Vector2(rw - 36, 70)
-	p2d.position = Vector2(18, 36)
-	p2.add_child(p2d)
-	var waits := hub_waiting()
-	var p3 := slant(Color(0.16, 0.12, 0.04, 0.97), Color(0.06, 0.05, 0.02, 0.97), Vector2(rw, maxf(70.0, 46.0 + 24.0 * waits.size())), false, 10.0, Color(0.95, 0.75, 0.3), 2.0)
-	p3.position = Vector2(rx, 412)
+			extra = String(TEAM_STYLES[String(nt["style"])]["name"])
+		if String(nt.get("star", "")) != "":
+			extra += ("  •  " if extra != "" else "") + "Star: " + String(nt["star"])
+		hub_text(extra, 12, dimtxt, Vector2(76, 52), p2, null, rw - 90)
+	# pending checklist
+	var py := ny + 92.0
+	var pend := hub_pending()
+	var room := vp.y - 60.0 - py
+	var p3 := slant(HUB_SLATE, HUB_SLATE2, Vector2(rw, maxf(56.0, room)), false, 0.0, HUB_EDGE, 1.0)
+	p3.position = Vector2(rx, py)
 	hub_root.add_child(p3)
-	var p3t := ui_label("WAITING", 18, GOLD_TXT, italic_font, 4)
-	p3t.position = Vector2(18, 8)
-	p3.add_child(p3t)
-	var wy := 38.0
-	for wtxt in waits:
-		var wl := ui_label("• " + String(wtxt), 13, Color.WHITE, null, 2)
-		wl.position = Vector2(18, wy)
-		wl.size = Vector2(rw - 30, 22)
-		wl.clip_text = true
-		p3.add_child(wl)
-		wy += 24
-	if waits.is_empty():
-		var wl2 := ui_label("Nothing waiting. Head to the Stadium!", 13, Color(0.8, 0.8, 0.85), null, 2)
-		wl2.position = Vector2(18, 38)
-		p3.add_child(wl2)
+	hub_text("PENDING", 11, Color(1.0, 0.5, 0.45), Vector2(16, 8), p3, italic_font)
+	var wy := 28.0
+	if pend.is_empty():
+		hub_text("Nothing waiting. Head to the Stadium!", 13, dimtxt, Vector2(16, wy), p3)
+	for wtxt in pend:
+		var pl := ui_label("□  " + String(wtxt), 12, soft, null, 2)
+		var ph := wrap_label(pl, rw - 30)
+		if wy + ph > room - 4.0:
+			break
+		pl.position = Vector2(16, wy)
+		p3.add_child(pl)
+		wy += ph + 3.0
+
 	# ---- the map
-	var mx := 14.0 + lw + 14.0
-	var mw := rx - 14.0 - mx
-	var mtop := 72.0
-	var mh := vp.y - mtop - 64.0
-	var title := ui_label("HEARTHFIELD CAMPUS", 30, Color.WHITE, italic_font, 8)
-	title.position = Vector2(mx + 10, mtop - 4)
+	var mx := 14.0 + lw + 12.0
+	var mw := rx - 12.0 - mx
+	var mtop := 64.0
+	var mh := vp.y - mtop - 60.0
 	hub_map = TownMap.new()
 	hub_map.size = Vector2(mw, mh)
 	hub_map.position = Vector2(mx, mtop)
@@ -13108,67 +13691,121 @@ func build_hub() -> void:
 	hub_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hub_root.add_child(hub_map)
 	var spots := hub_spots()
+	var shut: Array = []
+	for s in spots:
+		if not spot_open(String(s["key"])):
+			shut.append(String(s["key"]))
 	hub_map.set("spots", spots)
 	hub_map.set("sel", hub_sel)
+	hub_map.set("locked", shut)
+	var mframe := slant(Color(0, 0, 0, 0), Color(0, 0, 0, 0), Vector2(mw, mh), false, 0.0, HUB_EDGE, 1.0)
+	mframe.position = hub_map.position
+	mframe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hub_root.add_child(mframe)
+	var title := ui_label("HEARTHFIELD CAMPUS", 22, Color.WHITE, italic_font, 6)
+	title.position = Vector2(mx + 12, mtop + 8)
 	hub_root.add_child(title)
-	var sub := ui_label("INTERACTIVE MAP", 14, blue, italic_font, 3)
-	sub.position = Vector2(mx + 14, mtop + 34)
-	hub_root.add_child(sub)
 	for s in spots:
-		var on3 := String(s["key"]) == hub_sel
-		var gold_pin: bool = s.get("gold", false)
-		var pw := 168.0
-		var pp: Vector2 = hub_map.position + Vector2((s["pos"] as Vector2).x * mw, (s["pos"] as Vector2).y * mh) + Vector2(-pw * 0.5, -86.0)
+		var key := String(s["key"])
+		var open_s := spot_open(key)
+		var on3 := key == hub_sel
+		var pw := 164.0
+		var bp: Vector2 = hub_map.position + Vector2((s["pos"] as Vector2).x * mw, (s["pos"] as Vector2).y * mh)
+		var pp := bp + Vector2(-pw * 0.5, -84.0)
 		pp.x = clampf(pp.x, mx + 4, mx + mw - pw - 4)
 		pp.y = clampf(pp.y, mtop + 4, mtop + mh - 50)
-		var c1 := Color(0.62, 0.07, 0.09) if on3 else (Color(0.75, 0.55, 0.15) if gold_pin else Color(0.05, 0.1, 0.22))
-		var pin := slant(c1, c1.darkened(0.45), Vector2(pw, 46), false, 8.0, Color.WHITE if on3 else (Color(1.0, 0.85, 0.4) if gold_pin else blue), 2.0 if on3 else 1.5)
+		var c1 := HUB_RED if on3 else (Color(0.1, 0.11, 0.14, 0.94) if open_s else Color(0.05, 0.055, 0.07, 0.9))
+		var pin := slant(c1, c1.darkened(0.35), Vector2(pw, 40), false, 10.0,
+			Color(1, 0.75, 0.7) if on3 else (Color(0.4, 0.42, 0.48) if open_s else Color(0.18, 0.19, 0.22)), 1.5 if on3 else 1.0)
 		pin.position = pp
 		pin.mouse_filter = Control.MOUSE_FILTER_STOP
-		pin.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		pin.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if open_s else Control.CURSOR_FORBIDDEN
 		if on3:
 			pin.glow = 1.0
 		hub_root.add_child(pin)
-		var pt := ui_label(String(s["title"]), 14, Color.WHITE, italic_font, 4)
-		pt.position = Vector2(12, 4)
-		pt.size = Vector2(pw - 20, 20)
-		pt.clip_text = true
-		pin.add_child(pt)
-		var ps := ui_label(String(s["sub"]), 11, Color(0.82, 0.88, 1.0) if not gold_pin or on3 else Color(0.2, 0.12, 0.02), null, 2)
-		ps.position = Vector2(12, 24)
-		ps.size = Vector2(pw - 20, 18)
-		ps.clip_text = true
-		pin.add_child(ps)
+		# pointer arrow down to the building
+		var tip := Polygon2D.new()
+		var cx := clampf(bp.x - pp.x, 24.0, pw - 24.0)
+		tip.polygon = PackedVector2Array([Vector2(cx - 8, 39), Vector2(cx + 8, 39), Vector2(cx, 51)])
+		tip.color = c1
+		pin.add_child(tip)
+		var ttl2 := "TRAINING CAMP" if stage == 0 and key == "stadium" else String(s["title"])
+		hub_text(ttl2, 13, Color.WHITE if open_s else Color(0.4, 0.42, 0.47), Vector2(14, 3), pin, italic_font, pw - 24)
+		var sub_t := String(s["sub"]) if open_s else ("LOCKED  •  " + ("after camp" if spot_unlock(key) <= 1 else "after game %d" % (spot_unlock(key) - 1)))
+		if stage == 0 and key == "stadium":
+			sub_t = "Coach Stone is waiting"
+		hub_text(sub_t, 10, Color(1, 0.85, 0.82) if on3 else (dimtxt if open_s else Color(0.32, 0.34, 0.38)), Vector2(14, 21), pin, null, pw - 24)
 		var bdg := String(s.get("badge", ""))
-		if bdg != "":
-			var bd := ui_label(bdg, 14, Color.WHITE, null, 3)
+		if bdg != "" and open_s:
+			var bd := ui_label(bdg, 13, Color.WHITE, null, 2)
 			var bsb := StyleBoxFlat.new()
 			bsb.bg_color = Color(0.9, 0.2, 0.2) if bdg == "!" else Color(0.95, 0.4, 0.65)
-			bsb.set_corner_radius_all(11)
+			bsb.set_corner_radius_all(10)
 			bsb.content_margin_left = 6
 			bsb.content_margin_right = 6
 			bd.add_theme_stylebox_override("normal", bsb)
-			bd.position = Vector2(pw - 16, -10)
+			bd.position = Vector2(pw - 16, -9)
 			pin.add_child(bd)
-		var key := String(s["key"])
 		var pin_cb := func() -> void:
 			hub_focus = "map"
-			if hub_sel == key:
+			if not spot_open(key):
+				hub_locked_msg(spot_unlock(key))
+			elif hub_sel == key:
 				hub_go(key)
 			else:
 				hub_sel = key
 				hub_dirty = true
-		hub_hits.append([Rect2(pp, Vector2(pw, 46)), pin_cb])
+		hub_hits.append([Rect2(pp, Vector2(pw, 40)), pin_cb])
+	# introduce what just opened up
+	var co := hub_callout()
+	var co_top := mtop + mh - 74.0
+	if not co.is_empty():
+		var cw := minf(520.0, mw - 30.0)
+		var wb := ui_label(String(co[1]).replace("\n    ", " "), 13, soft, null, 2)
+		var wbh := wrap_label(wb, cw - 50.0)
+		var bh := 40.0 + wbh + 42.0
+		var wel := slant(Color(0.1, 0.11, 0.14, 0.97), Color(0.06, 0.065, 0.085, 0.97), Vector2(cw, bh), false, 12.0, HUB_RED, 2.0)
+		wel.position = Vector2(mx + (mw - cw) * 0.5, mtop + mh - bh - 12)
+		co_top = wel.position.y - 30.0
+		hub_root.add_child(wel)
+		hub_text(String(co[0]), 20, Color.WHITE, Vector2(24, 10), wel, italic_font, cw - 48)
+		wb.position = Vector2(24, 40)
+		wel.add_child(wb)
+		hub_text(String(co[2]), 14, Color(1.0, 0.65, 0.6), Vector2(24, bh - 32), wel, italic_font, cw - 48)
+		var co_key := String(co[3])
+		var wel_cb := func() -> void:
+			if co_key == "BONDS":
+				hub_menu("BONDS")
+			else:
+				hub_sel = co_key
+				hub_go(co_key)
+		hub_hits.append([Rect2(wel.position, wel.size), wel_cb])
+	if hub_note != "" and Time.get_ticks_msec() - hub_note_t < 5000:
+		var nl := ui_label(hub_note, 15, Color(1.0, 0.75, 0.7), italic_font, 4)
+		nl.size = Vector2(mw, 24)
+		nl.position = Vector2(mx, co_top)
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hub_root.add_child(nl)
+		var clear_note := func() -> void:
+			if Time.get_ticks_msec() - hub_note_t >= 4900:
+				hub_dirty = true
+		get_tree().create_timer(5.0).timeout.connect(clear_note)
+
 	# ---- bottom bar
-	var bot := slant(Color(0.05, 0.08, 0.17, 0.97), Color(0.03, 0.05, 0.11, 0.97), Vector2(vp.x + 40, 50), false, 0.0, Color(0.2, 0.4, 0.8), 1.5)
-	bot.position = Vector2(-20, vp.y - 52)
+	var bot := slant(HUB_SLATE, HUB_SLATE2, Vector2(vp.x + 40, 48), false, 0.0, HUB_EDGE, 1.0)
+	bot.position = Vector2(-20, vp.y - 50)
 	hub_root.add_child(bot)
-	var keys := ui_label("MOUSE / ARROWS  select     ENTER  go     TAB  menu     M  team     I  gear     B  bonds     K  stats", 14, Color(0.75, 0.82, 0.95), null, 3)
-	keys.position = Vector2(34, 15)
+	var keys_t := "ARROWS select · ENTER go · TAB menu"
+	if stage >= 1:
+		keys_t += " · M team · K stats"
+	var keys := ui_label(keys_t, 12, dimtxt, null, 2)
+	keys.position = Vector2(34, 16)
+	fit_label(keys, 380.0)
 	bot.add_child(keys)
-	var obj := ui_label("★ " + hub_objective(), 14, GOLD_TXT, italic_font, 3)
-	obj.size = Vector2(560, 24)
-	obj.position = Vector2(vp.x - 580, 14)
+	var obj := ui_label("★ " + hub_objective(), 14, Color(1.0, 0.7, 0.62), italic_font, 3)
+	obj.position = Vector2(440, 13)
+	obj.size = Vector2(vp.x - 440 - 34, 24)
+	fit_label(obj, vp.x - 440 - 34)
 	obj.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	obj.clip_text = true
 	bot.add_child(obj)
@@ -13185,7 +13822,7 @@ func hub_move(dir: Vector2) -> void:
 	var best_score := 999.0
 	for s in spots:
 		var d: Vector2 = (s["pos"] as Vector2) - cp
-		if String(s["key"]) == hub_sel or d.length() < 0.01:
+		if String(s["key"]) == hub_sel or d.length() < 0.01 or not spot_open(String(s["key"])):
 			continue
 		var along := d.dot(dir)
 		if along <= 0.02:
@@ -13204,6 +13841,9 @@ func hub_move(dir: Vector2) -> void:
 
 
 func hub_menu(what: String) -> void:
+	if not menu_open(what):
+		hub_locked_msg(menu_unlock(what))
+		return
 	match what:
 		"TEAM":
 			open_team()
@@ -13232,12 +13872,20 @@ func hub_menu(what: String) -> void:
 ## Go to a place on the map.
 func hub_go(key: String) -> void:
 	hub_dirty = true
+	if not spot_open(key):
+		hub_locked_msg(spot_unlock(key))
+		return
+	tips_seen[key + "_seen"] = true
 	match key:
 		"stadium":
 			if hub_root:
 				hub_root.visible = false
 			leave_town()
-		"train", "practice", "drills", "scout", "shop":
+		"practice":
+			open_practice()
+		"scout":
+			do_activity(key)
+		"train", "drills", "shop":
 			do_activity(key)
 		"mug":
 			do_activity("work")
@@ -13948,7 +14596,7 @@ func update_tip(real: float) -> void:
 func town_tips() -> void:
 	if in_camp:
 		return
-	coach_tip("town", "Hearthfield is your home base between games.\n• ENERGY (3 per week) pays for one activity each: Training Hall = +1 stat point, Practice Field = +60 XP and +10% stats next game, a shift at the Golden Mug = gold.\n• GOLD buys gear at the Gear Shop and teammate upgrades (talk to a teammate, press 2).\n• When you're ready, walk to the stadium gate up north for the next game.", 24.0)
+	coach_tip("town", "Hearthfield is your home base between games.\n• ENERGY: you get 3 every week. Each Practice Field session costs 1: Weight Room = +1 stat point, Drills = +60 XP and +10% stats next game.\n• Energy refills after every game, so use it all.\n• When you're ready, pick the STADIUM on the map for the next game.", 24.0)
 	if points > 0 or tree_points > 0:
 		coach_tip("points", "You have points to spend!\n• STAT POINTS (P): raise your core stats. Each point makes you better on every play.\n• SKILL POINTS (T): unlock perks in your skill tree. You get one per level.\n• POWERS path: upgrade Blink and Haste.", 22.0)
 
@@ -16807,6 +17455,7 @@ func goku_tex() -> ImageTexture:
 
 
 func show_bonds() -> void:
+	tips_seen["BONDS_seen"] = true
 	dialog_mate = {}
 	dialog_label.hide()
 	set_portrait("", "")
@@ -18289,7 +18938,7 @@ var vol := {"master": 0.8, "music": 0.7, "sfx": 0.9}
 var muted := false
 var settings_root: Control
 var settings_prev := ""
-var settings_sel := 0           # 0-2 sliders, 3 mute, 4 back, 5 save & exit
+var settings_sel := 0           # 0-2 sliders, 3 mute, 4 QB throw mode, 5 back, 6 save & exit
 var settings_confirm := false   # waiting on "really exit?"
 var settings_hits: Array = []   # [Rect2, kind, index]
 var settings_drag := -1         # slider being dragged with the mouse
@@ -18308,6 +18957,8 @@ func setup_audio_buses() -> void:
 		for key in vol:
 			vol[key] = clampf(float(cf.get_value("audio", key, vol[key])), 0.0, 1.0)
 		muted = bool(cf.get_value("audio", "muted", false))
+		throw_pick = String(cf.get_value("gameplay", "throw_mode", "pause")) != "active"
+		throw_tut_seen = bool(cf.get_value("gameplay", "throw_tutorial_seen", false))
 	apply_volumes()
 
 
@@ -18327,6 +18978,8 @@ func save_settings() -> void:
 	for key in vol:
 		cf.set_value("audio", key, vol[key])
 	cf.set_value("audio", "muted", muted)
+	cf.set_value("gameplay", "throw_mode", "pause" if throw_pick else "active")
+	cf.set_value("gameplay", "throw_tutorial_seen", throw_tut_seen)
 	cf.save(SETTINGS_PATH)
 
 
@@ -18335,7 +18988,7 @@ func open_settings(confirm_exit := false) -> void:
 		return
 	settings_prev = state
 	state = "settings"
-	settings_sel = 5 if confirm_exit else 0
+	settings_sel = 6 if confirm_exit else 0
 	settings_confirm = confirm_exit
 	build_settings()
 
@@ -18363,12 +19016,16 @@ func settings_input(k: int) -> void:
 			close_settings()
 			return
 		KEY_UP, KEY_W:
-			settings_sel = (settings_sel + 5) % 6
+			settings_sel = (settings_sel + 6) % 7
 		KEY_DOWN, KEY_S:
-			settings_sel = (settings_sel + 1) % 6
+			settings_sel = (settings_sel + 1) % 7
 		KEY_LEFT, KEY_A:
+			if settings_sel == 4:
+				settings_toggle_throw()
 			settings_nudge(-0.05)
 		KEY_RIGHT, KEY_D:
+			if settings_sel == 4:
+				settings_toggle_throw()
 			settings_nudge(0.05)
 		KEY_M:
 			settings_toggle_mute()
@@ -18388,6 +19045,12 @@ func settings_nudge(d: float) -> void:
 			play_sfx("chime", 0.0, -8.0)
 
 
+func settings_toggle_throw() -> void:
+	throw_pick = not throw_pick
+	if state == "settings" and settings_prev in ["pre_snap", "after_play"]:
+		set_controls(field_controls())
+
+
 func settings_toggle_mute() -> void:
 	muted = not muted
 	apply_volumes()
@@ -18399,8 +19062,11 @@ func settings_activate(i: int) -> void:
 			settings_toggle_mute()
 			build_settings()
 		4:
-			close_settings()
+			settings_toggle_throw()
+			build_settings()
 		5:
+			close_settings()
+		6:
 			settings_confirm = true
 			build_settings()
 		_:
@@ -18467,7 +19133,7 @@ func build_settings() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	settings_root.add_child(dim)
 	var W := 640.0
-	var H := 470.0
+	var H := 540.0
 	var sc := minf(1.0, minf((vp.x - 24.0) / W, (vp.y - 16.0) / H))
 	var page := Panel.new()
 	page.add_theme_stylebox_override("panel", flat_box(Color(0.04, 0.05, 0.09, 0.98), Color(0.3, 0.32, 0.42), 1, 12, 0))
@@ -18515,13 +19181,19 @@ func build_settings() -> void:
 	var mute_r := Rect2(32, y + 4, 260, 44)
 	settings_button(page, mute_r, ("SOUND: MUTED" if muted else "SOUND: ON") + "   (M)", settings_sel == 3 and not settings_confirm, Color(0.55, 0.12, 0.14) if muted else Color(0.12, 0.3, 0.2))
 	settings_hits.append([to_screen.call(mute_r), "button", 3])
+	y += 62
+	# QB throwing: PAUSE (pick your pass) or ACTIVE (live tap / hold)
+	var thr_r := Rect2(32, y, W - 64, 44)
+	settings_button(page, thr_r, "QB THROWING:  " + ("PAUSE  (pick pass + aim)" if throw_pick else "ACTIVE  (tap = lob, hold = bullet)"),
+		settings_sel == 4 and not settings_confirm, Color(0.12, 0.22, 0.38) if throw_pick else Color(0.3, 0.2, 0.08))
+	settings_hits.append([to_screen.call(thr_r), "button", 4])
 	y += 70
 	var back_r := Rect2(32, y, 260, 48)
-	settings_button(page, back_r, "BACK   (Esc)", settings_sel == 4 and not settings_confirm, Color(0.1, 0.16, 0.3))
-	settings_hits.append([to_screen.call(back_r), "button", 4])
+	settings_button(page, back_r, "BACK   (Esc)", settings_sel == 5 and not settings_confirm, Color(0.1, 0.16, 0.3))
+	settings_hits.append([to_screen.call(back_r), "button", 5])
 	var exit_r := Rect2(W - 32 - 260, y, 260, 48)
-	settings_button(page, exit_r, "SAVE & EXIT GAME", settings_sel == 5 and not settings_confirm, Color(0.5, 0.08, 0.1))
-	settings_hits.append([to_screen.call(exit_r), "button", 5])
+	settings_button(page, exit_r, "SAVE & EXIT GAME", settings_sel == 6 and not settings_confirm, Color(0.5, 0.08, 0.1))
+	settings_hits.append([to_screen.call(exit_r), "button", 6])
 	bs_label(page, "↑↓ choose   ←→ adjust   Enter select   or use the mouse", 13, Color(0.55, 0.6, 0.72), Vector2(0, H - 30), W, HORIZONTAL_ALIGNMENT_CENTER, italic_font, 2)
 	if settings_confirm:
 		settings_hits = []
@@ -19624,13 +20296,16 @@ func fg_update_hint() -> void:
 # ---------------------------------------------------------------- FIELD GENERAL LAB (main menu [6])
 # A QB sandbox: same pass play at your own 25, over and over, unlimited Field General, nothing saved.
 
-func start_lab() -> void:
+func start_lab(maxed := false) -> void:
 	exhibition = true          # never saves
 	lab_mode = true
 	start_career("QB")
 	exhibition = true
 	level = 10
 	stats = {"arm": 6, "accuracy": 6, "mobility": 4, "vision": 6}
+	if maxed:
+		stats["arm"] = 999        # [7] MAXED QB: see what a monster arm feels like
+		stats["accuracy"] = 999
 	in_camp = false
 	los_line.visible = true
 	center.hide()
@@ -19639,7 +20314,7 @@ func start_lab() -> void:
 	figures_root.visible = true
 	set_controls(field_controls() + "   Leave lab: Esc")
 	set_music("theme", -14.0, 1.0)
-	anime_banner("FIELD GENERAL LAB", Color(0.5, 0.8, 1.0))
+	anime_banner("MAXED QB  ·  ARM 999  ·  ACCURACY 999" if maxed else "FIELD GENERAL LAB", Color(1.0, 0.75, 0.25) if maxed else Color(0.5, 0.8, 1.0))
 	start_game()
 	update_hud()
 
@@ -19936,9 +20611,20 @@ var tp_mouse_used := false
 
 
 func tp_ball_speed(power: float) -> float:
-	var s := 16.0 + stat_val("arm") * 0.12
-	s *= 1.0 + 0.05 * rank("strong_arm") + 0.06 * rank("frozen_rope")
-	return s * lerpf(0.62, 1.35, power)
+	return pass_speed(power)
+
+
+## Ball speed (yards/second) by pass type. A big arm makes BULLETS fly (and throws go farther),
+## but a LOB is always a lob: it floats and gets there eventually, and TOUCH stays catchable.
+##   power 0 = LOB, 0.5 = TOUCH, 1 = BULLET (in between blends them)
+func pass_speed(power: float) -> float:
+	var arm_v := (16.0 + stat_val("arm") * 0.12) * (1.0 + 0.05 * rank("strong_arm") + 0.06 * rank("frozen_rope"))
+	var lob_v := clampf(arm_v * 0.62, 11.0, 15.0)
+	var touch_v := clampf(arm_v, 14.0, 21.0)
+	var bullet_v := minf(arm_v * 1.35, 46.0)
+	if power <= 0.5:
+		return lerpf(lob_v, touch_v, power / 0.5)
+	return lerpf(touch_v, bullet_v, (power - 0.5) / 0.5)
 
 
 ## Where he'll be when this pass gets there (before your lead adjustment).
@@ -19976,11 +20662,18 @@ func tp_open(key: int) -> void:
 	ult_freeze = true
 	play_sfx("whoosh", 0.0, -8.0)
 	tp_build()
+	if not throw_tut_seen and not lab_mode:
+		tp_tut_open()
 
 
 func tp_close(throw_it: bool) -> void:
 	if not tp_active:
 		return
+	if tp_tut:
+		tp_tut = false
+		if tp_tut_ui and is_instance_valid(tp_tut_ui):
+			tp_tut_ui.queue_free()
+		tp_tut_ui = null
 	tp_active = false
 	ult_freeze = false
 	Engine.time_scale = 1.0
@@ -20000,6 +20693,9 @@ func tp_close(throw_it: bool) -> void:
 
 
 func tp_input(k: int) -> void:
+	if tp_tut:
+		tp_tut_input(k)
+		return
 	match k:
 		KEY_1, KEY_2, KEY_3, KEY_4:
 			if not receiver_with_key(k - KEY_0).is_empty():
@@ -20016,6 +20712,9 @@ func tp_input(k: int) -> void:
 
 
 func tp_mouse(event: InputEvent) -> void:
+	if tp_tut:
+		tp_tut_mouse(event)
+		return
 	var mm := event as InputEventMouseMotion
 	if mm:
 		var g := fg_ground(mm.position)
@@ -20051,6 +20750,9 @@ func update_throw_pick() -> void:
 	var rdt := clampf(float(now - tp_ms) / 1000.0, 0.0, 0.1)
 	tp_ms = now
 	var nudge := Vector2.ZERO
+	if tp_tut:
+		tp_draw()
+		return
 	if key_down(KEY_W, KEY_UP):
 		nudge.x += 1.0
 	if key_down(KEY_S, KEY_DOWN):
@@ -20128,6 +20830,96 @@ func tp_build() -> void:
 	hint.size = Vector2(vp.x, 24)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tp_ui.add_child(hint)
+
+
+# ---- First-throw tutorial (shows once per player, stored in settings.cfg)
+var throw_tut_seen := false
+var tp_tut := false
+var tp_tut_ui: Control
+var tp_tut_hits: Array = []    # [Rect2, "ok" / "off"]
+
+
+func tp_tut_open() -> void:
+	tp_tut = true
+	var vp := get_viewport().get_visible_rect().size
+	tp_tut_ui = Control.new()
+	tp_tut_ui.size = vp
+	tp_tut_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(tp_tut_ui)
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.01, 0.04, 0.55)
+	dim.size = vp
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tp_tut_ui.add_child(dim)
+	var W := 720.0
+	var H := 440.0
+	var p := Panel.new()
+	p.add_theme_stylebox_override("panel", flat_box(Color(0.05, 0.06, 0.09, 0.98), Color(0.86, 0.16, 0.16), 2, 10, 0))
+	p.size = Vector2(W, H)
+	p.position = Vector2((vp.x - W) * 0.5, 40.0)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tp_tut_ui.add_child(p)
+	var band := slant(Color(0.62, 0.07, 0.09), Color(0.3, 0.03, 0.05), Vector2(W * 0.62, 50), false, 16.0, GOLD, 0.0)
+	p.add_child(band)
+	bs_label(p, "HOW THROWING WORKS", 28, Color.WHITE, Vector2(22, 7), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 5)
+	bs_label(p, "The play is PAUSED. Take your time.", 16, GOLD_TXT, Vector2(24, 62), 0.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font, 3)
+	var steps := [
+		["1  PICK A PASS", "BULLET: fast and flat, beats tight coverage.   TOUCH: the safe middle.\nLOB: floats over defenders and gets there eventually.   (Tab / Q / E / mouse wheel)"],
+		["2  AIM IT", "Move the mouse (or WASD) to choose where the ball lands.\nLead your receiver into open grass, not where he is now."],
+		["3  READ THE RING", "OPEN = throw it.   TIGHT WINDOW = risky.   COVERED = a defender is sitting there."],
+		["4  LET IT FLY", "Click or Enter throws. 1-4 switches receivers. Esc or right-click cancels."],
+	]
+	var y := 96.0
+	for st in steps:
+		bs_label(p, String(st[0]), 17, Color(1.0, 0.55, 0.5), Vector2(28, y), 0.0, HORIZONTAL_ALIGNMENT_LEFT, head_font, 3)
+		var sl := bs_label(p, String(st[1]), 14, Color(0.86, 0.88, 0.94), Vector2(46, y + 24), 0.0, HORIZONTAL_ALIGNMENT_LEFT, null, 2)
+		y += 24.0 + wrap_label(sl, W - 74.0) + 8.0
+	var nl := bs_label(p, "Rather throw live? ACTIVE mode skips the pause: tap 1-4 for a lob, hold for a bullet. You can switch between PAUSE and ACTIVE any time in SETTINGS (Esc).", 13, Color(0.65, 0.7, 0.8), Vector2(28, y + 4), 0.0, HORIZONTAL_ALIGNMENT_LEFT, italic_font, 2)
+	y += 4.0 + wrap_label(nl, W - 56.0) + 12.0
+	H = y + 62.0
+	p.size = Vector2(W, H)
+	tp_tut_hits = []
+	var ok_r := Rect2(28, H - 58, 300, 44)
+	settings_button(p, ok_r, "GOT IT  (Enter)", true, Color(0.55, 0.08, 0.1))
+	tp_tut_hits.append([Rect2(p.position + ok_r.position, ok_r.size), "ok"])
+	var off_r := Rect2(W - 28 - 360, H - 58, 360, 44)
+	settings_button(p, off_r, "SWITCH TO ACTIVE  (X)", false, Color(0.1, 0.16, 0.3))
+	tp_tut_hits.append([Rect2(p.position + off_r.position, off_r.size), "off"])
+
+
+func tp_tut_close(turn_off: bool) -> void:
+	tp_tut = false
+	throw_tut_seen = true
+	if tp_tut_ui and is_instance_valid(tp_tut_ui):
+		tp_tut_ui.queue_free()
+	tp_tut_ui = null
+	tp_tut_hits = []
+	if turn_off:
+		throw_pick = false
+		tp_close(false)
+		anime_banner("ACTIVE THROWING", Color(0.5, 0.85, 1.0))
+		popup(pos, "Tap 1-4 = lob  ·  hold = bullet", Color(0.6, 0.9, 1.0), 2.6)
+		set_controls(field_controls())
+	save_settings()
+
+
+func tp_tut_input(k: int) -> void:
+	match k:
+		KEY_ENTER, KEY_SPACE, KEY_ESCAPE:
+			tp_tut_close(false)
+		KEY_X:
+			tp_tut_close(true)
+
+
+func tp_tut_mouse(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	get_viewport().set_input_as_handled()
+	for h in tp_tut_hits:
+		if (h[0] as Rect2).has_point(mb.position):
+			tp_tut_close(String(h[1]) == "off")
+			return
 
 
 func tp_draw() -> void:

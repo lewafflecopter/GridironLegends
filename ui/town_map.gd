@@ -5,6 +5,7 @@ extends Control
 
 var spots: Array = []        # [{key, pos (0-1 fractions), kind}]
 var sel := ""                # key of the highlighted spot
+var locked: Array = []       # keys that aren't open yet (drawn dark)
 var t := 0.0
 const PLAZA := Vector2(0.5, 0.55)
 
@@ -34,8 +35,12 @@ func _draw() -> void:
 	for s in spots:
 		var p := P(s["pos"])
 		var on: bool = String(s["key"]) == sel
+		var shut: bool = locked.has(String(s["key"]))
 		var mid := Vector2(p.x, plaza.y) if absf(p.x - plaza.x) > absf(p.y - plaza.y) else Vector2(plaza.x, p.y)
 		var pts := PackedVector2Array([plaza, mid, p])
+		if shut:
+			draw_polyline(pts, Color(0.35, 0.4, 0.5, 0.18), 3.0, true)
+			continue
 		var glow := 0.35 + 0.15 * sin(t * 3.0) if on else 0.18
 		draw_polyline(pts, Color(0.2, 0.55, 1.0, glow), 14.0, true)
 		draw_polyline(pts, Color(0.55, 0.85, 1.0, 0.9 if on else 0.55), 3.0, true)
@@ -58,6 +63,8 @@ func _draw() -> void:
 	# Buildings
 	for s in spots:
 		draw_spot(s)
+		if locked.has(String(s["key"])):
+			draw_circle(P(s["pos"]), 70.0, Color(0.02, 0.025, 0.04, 0.68))
 	# GL plaza
 	draw_circle(plaza, 64.0, Color(0.05, 0.08, 0.16))
 	draw_arc(plaza, 64.0, 0, TAU, 64, Color(0.86, 0.68, 0.3), 4.0, true)
