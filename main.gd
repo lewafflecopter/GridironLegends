@@ -188,7 +188,6 @@ var equipped := {}         # slot -> gear id
 var town_spots: Array = [] # {kind, name, pos}
 var near_spot: Dictionary = {}
 var shop_panel: PanelContainer
-var shop_text: RichTextLabel
 var shop_sel := 0
 var shop_msg := ""
 var shop_return_state := ""
@@ -1022,10 +1021,12 @@ func build_ui() -> void:
 	fill.set_corner_radius_all(6)
 	stamina_bar.add_theme_stylebox_override("background", bg)
 	stamina_bar.add_theme_stylebox_override("fill", fill)
+	stamina_bar.visible = false   # otherwise it sits at the top-left corner until the first play
 	layer.add_child(stamina_bar)
 
 	moves_label = Label.new()
 	style_label(moves_label, 16, true)
+	moves_label.visible = false   # same: an empty box at the top-left on the menu
 	layer.add_child(moves_label)
 	layer.add_child(controls)
 
@@ -1179,7 +1180,8 @@ func show_menu() -> void:
 	set_controls("")
 	hud.text = ""
 	hud_panel.visible = false
-	show_center(menu_text())
+	center.hide()
+	show_menu_screen()
 	return
 	show_center("G R I D I R O N   L E G E N D S\n\nTen seasons. Level 1. Become the best in the world.\n\nChoose your path:\n\n[1]  RUNNING BACK\nJuke, spin and truck your way downfield.\n\n[2]  QUARTERBACK\nRead the defense, hit your receivers, scramble when it breaks down.")
 
@@ -1652,18 +1654,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == KEY_ESCAPE and state in ["menu", "town", "pre_snap", "after_play"]:
 		open_settings()
 		return
-	if state == "menu" and k == KEY_4:
-		open_settings()
-		return
-	if state == "menu" and k == KEY_5:
-		save_and_quit()
-		return
-	if state == "menu" and k == KEY_6:
-		start_lab()
-		return
-	if state == "menu" and k == KEY_7:
-		start_lab(true)
-		return
 	if k == KEY_H and state not in ["menu", "name_entry"]:
 		toggle_controls_help()
 		return
@@ -1683,12 +1673,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_max_stats()
 		return
 	if state == "menu":
-		if k == KEY_1:
-			new_career()
-		elif k == KEY_2 or k == KEY_N:
-			show_league_pick()
-		elif k == KEY_3 or k == KEY_C:
-			continue_career()
+		menu_key(k)
 		return
 	if state == "league_pick":
 		if k >= KEY_1 and k < KEY_1 + LEAGUES.size():
@@ -1815,6 +1800,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				shop_sel = (shop_sel + 1) % shop_list().size()
 				shop_msg = ""
 				refresh_shop()
+			KEY_A, KEY_LEFT:
+				shop_jump(-1)
+			KEY_D, KEY_RIGHT:
+				shop_jump(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_E, KEY_SPACE:
 				shop_action()
 			KEY_ESCAPE, KEY_Q:
@@ -2009,6 +1998,8 @@ func _process_rest(delta: float) -> void:
 	flash_rect.color.a = maxf(flash_rect.color.a - delta * 3.0, 0.0)
 	if state == "play":
 		update_play(delta)
+	if menu_root:
+		menu_root.visible = state == "menu"
 	if state == "cutscene":
 		cutscene_process(delta)
 	if state == "story":
@@ -2033,7 +2024,9 @@ func _process_rest(delta: float) -> void:
 	controls.position = Vector2(get_viewport().get_visible_rect().size.x - controls.size.x - 16.0, 12.0)
 	if gui_root and gui_root.visible:
 		controls.position.y = 92.0   # sit under the scoreboard
-	controls.visible = controls.text != "" and not dialog_label.visible and not (state in ["town", "practice_menu"])
+	# Full-screen menus have their own key hints along the bottom; the corner hint only overlapped their frame
+	controls.visible = controls.text != "" and not dialog_label.visible and not (state in ["town", "practice_menu",
+		"shop", "tree", "build", "team", "stats", "settings", "levelup"])
 	if speaker_plate and speaker_plate.visible and not dialog_label.text.begins_with("\n"):
 		speaker_plate.visible = false   # the box is showing something other than a cutscene line
 	if center.visible:
@@ -2064,9 +2057,10 @@ func update_camera(delta: float, snap_now: bool) -> void:
 		want_pos = replay_focus + Vector3(-6.0, 4.2, 9.5)
 		want_look = replay_focus + Vector3(2.5, 0.8, 0.0)
 	elif state == "menu":
+		# Slow orbit that stays inside the bowl (a circle this wide went behind the stands)
 		var tm := Time.get_ticks_msec() * 0.00008
-		want_pos = Vector3(60.0 + cos(tm) * 48.0, 20.0, 26.0 + sin(tm) * 48.0)
-		want_look = Vector3(60.0, 0.0, 26.0)
+		want_pos = Vector3(60.0 + cos(tm) * 44.0, 14.0, 26.65 + sin(tm) * 17.0)
+		want_look = Vector3(60.0, 2.0, 26.65)
 	elif pass_state == "ball_ctrl" and state == "play":
 		# Chase cam: right behind the ball, looking where it's going
 		var b3 := ball_node.position
@@ -5753,15 +5747,7 @@ func _ellipse(img: Image, c: Vector2, r: Vector2, col: Color, shade: bool) -> vo
 
 func build_shop_ui(layer: CanvasLayer) -> void:
 	shop_panel = PanelContainer.new()
-	shop_panel.add_theme_stylebox_override("panel", flat_box(Color(0.02, 0.035, 0.07, 0.98), GOLD, 2, 8, 22))
-	shop_text = RichTextLabel.new()
-	shop_text.bbcode_enabled = true
-	shop_text.fit_content = true
-	shop_text.scroll_active = false
-	shop_text.custom_minimum_size = Vector2(860, 0)
-	shop_text.add_theme_font_size_override("normal_font_size", 17)
-	shop_text.add_theme_font_size_override("bold_font_size", 19)
-	shop_panel.add_child(shop_text)
+	shop_panel.add_theme_stylebox_override("panel", flat_box(Color(0.02, 0.035, 0.07, 0.98), GOLD, 2, 8, 12))
 	shop_panel.hide()
 	layer.add_child(shop_panel)
 
@@ -5772,11 +5758,13 @@ func open_shop() -> void:
 	shop_msg = "\"Welcome, rookie! Best gear in Hearthfield. Bonuses stack with your stats.\""
 	moves_label.hide()
 	refresh_shop()
+	tree_dim.show()
 	shop_panel.show()
 
 
 func close_shop() -> void:
 	shop_panel.hide()
+	tree_dim.hide()
 	state = shop_return_state
 
 
@@ -5789,36 +5777,187 @@ func gear_bonus_text(g: Dictionary) -> String:
 	return ", ".join(PackedStringArray(parts))
 
 
+## Gear shop: same frame as the Build and Skill Tree screens. One tab per slot; the selected item's
+## slot is the open tab, so W/S still walks the whole list and A/D jumps between slots.
 func refresh_shop() -> void:
-	var t := "[center][b][color=#f5c75a]GEAR SHOP[/color][/b]        Gold: [color=#ffd84a]%d[/color][/center]\n" % gold
-	var last_slot := ""
+	clear_children(shop_panel)
 	var slist := shop_list()
+	if slist.is_empty():
+		return
+	shop_sel = clampi(shop_sel, 0, slist.size() - 1)
+	var cur: Dictionary = slist[shop_sel]
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	shop_panel.add_child(root)
+	root.add_child(top_bar("GRIDIRON LEGENDS", "GEAR SHOP"))
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 10)
+	root.add_child(body)
+	body.add_child(profile_panel(true))
+	var mid := PanelContainer.new()
+	mid.add_theme_stylebox_override("panel", flat_box(NAVY, GOLD_DIM, 1, 6, 14))
+	mid.custom_minimum_size = Vector2(900, 0)
+	var mv := VBoxContainer.new()
+	mv.add_theme_constant_override("separation", 8)
+	mid.add_child(mv)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	for s in SLOT_ORDER:
+		var on := String(s) == String(cur["slot"])
+		var tab := PanelContainer.new()
+		tab.add_theme_stylebox_override("panel", flat_box(Color(0.1, 0.16, 0.3) if on else Color(0.03, 0.05, 0.09),
+			GOLD if on else Color(0.2, 0.25, 0.35), 2 if on else 1, 6, 8))
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tv := VBoxContainer.new()
+		tv.add_theme_constant_override("separation", 0)
+		tv.add_child(hdr(String(s).to_upper(), 16, GOLD_TXT if on else Color(0.8, 0.84, 0.92)))
+		var wearing := String(gear_by_id(equipped.get(s, "")).get("name", "nothing"))
+		tv.add_child(mk_label("Wearing: " + wearing, 12, Color(0.65, 0.7, 0.8), 2))
+		tab.add_child(tv)
+		var first := first_shop_index(String(s))
+		tab.mouse_filter = Control.MOUSE_FILTER_STOP
+		tab.gui_input.connect(func(ev: InputEvent) -> void:
+			if is_left_click(ev) and first >= 0:
+				shop_sel = first
+				shop_msg = ""
+				refresh_shop.call_deferred())   # deferred: this rebuilds the panel the click came from
+		tabs.add_child(tab)
+	mv.add_child(tabs)
+	for i in slist.size():
+		if slist[i]["slot"] == cur["slot"]:
+			mv.add_child(shop_card(slist[i], i))
 	var sb := set_bonus()
 	if sb > 0.0:
-		t += "[center][color=#c77dff]SET BONUS ACTIVE: +%d%% to all stats[/color][/center]\n" % int(sb * 100)
-	for i in slist.size():
-		var g: Dictionary = slist[i]
-		if g["slot"] != last_slot:
-			last_slot = g["slot"]
-			t += "\n[color=#8fa8c8]— %s —[/color]  [color=#777777](wearing: %s)[/color]\n" % [String(last_slot).to_upper(),
-				gear_by_id(equipped.get(last_slot, "")).get("name", "nothing")]
-		var rc: String = RARITY_COLORS.get(g["rarity"], "#ffffff")
-		var status := "[color=#ffd84a]%d gold[/color]" % int(g["price"])
-		if equipped.get(g["slot"], "") == g["id"]:
-			status = "[color=#7dff7d]EQUIPPED[/color]"
-		elif owned_gear.has(g["id"]):
-			status = "[color=#9fd0ff]OWNED[/color]"
-		var tag := " · LOOT" + (" · %s set" % g["set"] if g.has("set") else "") if g.get("loot", false) else ""
-		var line := "[color=%s]%s[/color]  [color=#999999](%s%s)[/color]   %s   ·   %s" % [rc, g["name"], g["rarity"], tag, gear_bonus_text(g), status]
-		if i == shop_sel:
-			t += "[bgcolor=#3d3010][b]>  %s[/b][/bgcolor]\n" % line
-		else:
-			t += "    %s\n" % line
-	if shop_msg != "":
-		t += "\n[color=#ffe7a0]%s[/color]\n" % shop_msg
-	t += "\n[W/S] Browse     [Enter] Buy / Equip / Take off     [X] Sell loot     [Esc] Leave\nLoot drops after wins and boss fights. Wear 2-4 pieces of one set (Titan, Phantom, Storm) for a set bonus."
-	shop_text.text = t
+		mv.add_child(hdr("SET BONUS ACTIVE: +%d%% TO ALL STATS" % int(sb * 100), 15, Color(0.78, 0.49, 1.0)))
+	var note := mk_label("Loot drops after wins and boss fights. Wear 2-4 pieces of one set (Titan, Phantom, Storm) for a set bonus.", 13, Color(0.6, 0.66, 0.78), 2)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(860, 0)
+	mv.add_child(note)
+	body.add_child(mid)
+	# Bottom row: gold, the shopkeeper's line, done
+	var bot := HBoxContainer.new()
+	bot.add_theme_constant_override("separation", 10)
+	bot.add_child(bottom_points("GOLD", gold))
+	var talk := PanelContainer.new()
+	talk.add_theme_stylebox_override("panel", flat_box(Color(0.03, 0.05, 0.09), Color(0.45, 0.5, 0.6), 1, 8, 12))
+	talk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tl := mk_label(shop_msg if shop_msg != "" else shop_hint(cur), 16, Color(1.0, 0.91, 0.63), 2)
+	tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tl.custom_minimum_size = Vector2(500, 46)
+	talk.add_child(tl)
+	bot.add_child(talk)
+	var done := gold_button("DONE   [ESC]", true, Vector2(300, 70))
+	done.mouse_filter = Control.MOUSE_FILTER_STOP
+	done.gui_input.connect(func(ev: InputEvent) -> void:
+		if is_left_click(ev):
+			close_shop())
+	bot.add_child(done)
+	root.add_child(bot)
+	var hint := mk_label("W/S  browse     A/D  switch slot     ENTER  buy / equip / take off     X  sell loot     ESC  leave     or click", 13, Color(0.6, 0.66, 0.78), 2)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(hint)
 	shop_panel.reset_size()
+	shop_panel.reset_size.call_deferred()   # again once the wrapped labels have their real width
+
+
+func shop_card(g: Dictionary, i: int) -> PanelContainer:
+	var sel := i == shop_sel
+	var rc := Color.html(RARITY_COLORS.get(g["rarity"], "#ffffff"))
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", flat_box(Color(0.08, 0.12, 0.22) if sel else Color(0.03, 0.05, 0.09),
+		GOLD if sel else Color(0.2, 0.25, 0.35), 3 if sel else 1, 8, 10))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 14)
+	var stripe := ColorRect.new()
+	stripe.custom_minimum_size = Vector2(6, 0)
+	stripe.color = rc
+	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(stripe)
+	var nv := VBoxContainer.new()
+	nv.custom_minimum_size = Vector2(330, 0)
+	nv.add_theme_constant_override("separation", 0)
+	nv.add_child(hdr(String(g["name"]), 19, rc))
+	var tag := String(g["rarity"]).to_upper()
+	if g.get("loot", false):
+		tag += "  ·  LOOT" + (("  ·  %s SET" % String(g["set"]).to_upper()) if g.has("set") else "")
+	nv.add_child(mk_label(tag, 12, Color(0.65, 0.7, 0.8), 2))
+	h.add_child(nv)
+	var bl := hdr(gear_bonus_text(g), 16, Color.WHITE)
+	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(bl)
+	var st: PanelContainer
+	if equipped.get(g["slot"], "") == g["id"]:
+		st = pill("EQUIPPED", Color(0.12, 0.4, 0.18), Color(0.6, 1.0, 0.6))
+	elif owned_gear.has(g["id"]):
+		st = pill("OWNED", Color(0.1, 0.22, 0.4), Color(0.65, 0.85, 1.0))
+	else:
+		st = gold_button("%d GOLD" % int(g["price"]), gold >= int(g["price"]), Vector2(150, 44))
+	st.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(st)
+	card.add_child(h)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.gui_input.connect(func(ev: InputEvent) -> void:
+		if not is_left_click(ev):
+			return
+		if shop_sel == i:
+			shop_action.call_deferred()   # second click on the selected item buys / equips / takes it off
+		else:
+			shop_sel = i
+			shop_msg = ""
+			refresh_shop.call_deferred())
+	return card
+
+
+func pill(text: String, bg: Color, fg: Color) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(150, 44)
+	p.add_theme_stylebox_override("panel", flat_box(bg, fg.darkened(0.3), 1, 8, 8))
+	var l := hdr(text, 17, fg)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	p.add_child(l)
+	return p
+
+
+## What Enter (or a second click) will do to the selected item.
+func shop_hint(g: Dictionary) -> String:
+	if equipped.get(g["slot"], "") == g["id"]:
+		return "ENTER takes off the %s." % g["name"]
+	if owned_gear.has(g["id"]):
+		return "ENTER equips the %s." % g["name"]
+	if gold >= int(g["price"]):
+		return "ENTER buys and equips the %s for %d gold." % [g["name"], int(g["price"])]
+	return "You need %d more gold for the %s." % [int(g["price"]) - gold, g["name"]]
+
+
+func first_shop_index(slot: String) -> int:
+	var slist := shop_list()
+	for i in slist.size():
+		if slist[i]["slot"] == slot:
+			return i
+	return -1
+
+
+func shop_jump(d: int) -> void:
+	var slist := shop_list()
+	if slist.is_empty():
+		return
+	var si := SLOT_ORDER.find(slist[shop_sel]["slot"])
+	for step in range(1, SLOT_ORDER.size() + 1):
+		var first := first_shop_index(String(SLOT_ORDER[(si + d * step + SLOT_ORDER.size() * 4) % SLOT_ORDER.size()]))
+		if first >= 0:
+			shop_sel = first
+			shop_msg = ""
+			refresh_shop()
+			return
+
+
+func is_left_click(ev: InputEvent) -> bool:
+	var mb := ev as InputEventMouseButton
+	return mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
 
 
 func shop_action() -> void:
@@ -7057,6 +7196,156 @@ func menu_text() -> String:
 	if not sv.is_empty():
 		t += "\n\n(Starting a new career overwrites your save.)"
 	return t
+
+
+# ================================================================== MAIN MENU (title screen)
+
+var menu_root: Control
+var menu_items: Array = []   # [{"card": SlantBox, "cb": Callable}] in on-screen order: key N picks item N
+var menu_sel := 0
+
+
+## What the title screen offers, top to bottom: [title, subtitle, action].
+func menu_entries() -> Array:
+	var out := []
+	var sv := save_info()
+	if not sv.is_empty():
+		out.append(["CONTINUE CAREER", "%s  ·  Season %d  ·  Level %d  ·  %d wins" % [
+			"Quarterback" if sv.get("career_pos", "RB") == "QB" else "Running Back", int(sv.get("season", 1)),
+			int(sv.get("level", 1)), int(sv.get("game_wins", 0))], Callable(self, "continue_career")])
+	out.append(["NEW CAREER", "A disgraced star. A one-year ban. One last shot at a legend." +
+		("  Overwrites your save." if not sv.is_empty() else ""), Callable(self, "new_career")])
+	out.append(["PLAY NOW", "Pick a league and go straight to a game on the field.", Callable(self, "show_league_pick")])
+	out.append(["FIELD GENERAL LAB", "QB practice: freeze the play and draw your receivers' routes.", Callable(self, "start_lab")])
+	if OS.is_debug_build():   # testing tool, like the other cheats: never in an exported game
+		out.append(["MAXED QB LAB", "Debug only: 999 arm, 999 accuracy.", Callable(self, "start_lab").bind(true)])
+	out.append(["SETTINGS", "", Callable(self, "open_settings")])
+	out.append(["EXIT GAME", "", Callable(self, "save_and_quit")])
+	return out
+
+
+func show_menu_screen() -> void:
+	if menu_root:
+		menu_root.queue_free()
+	menu_items = []
+	menu_sel = 0
+	var vp := get_viewport().get_visible_rect().size
+	menu_root = Control.new()
+	menu_root.size = vp
+	menu_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(menu_root)
+	# Dark wash from the left so the title and list read over the orbiting stadium
+	var gr := Gradient.new()
+	gr.set_color(0, Color(0.01, 0.02, 0.06, 0.93))
+	gr.set_color(1, Color(0.01, 0.02, 0.06, 0.0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = gr
+	gt.fill_from = Vector2(0.3, 0.0)
+	gt.fill_to = Vector2(0.85, 0.0)
+	var wash := TextureRect.new()
+	wash.texture = gt
+	wash.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	wash.stretch_mode = TextureRect.STRETCH_SCALE
+	wash.size = vp
+	wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_root.add_child(wash)
+	# Title block
+	var x0 := 72.0
+	var kick := ui_label("ANIME FOOTBALL RPG", 16, GOLD_TXT, head_font, 4)
+	kick.position = Vector2(x0 + 4, 46)
+	menu_root.add_child(kick)
+	var t1 := ui_label("GRIDIRON", 84, Color.WHITE, head_font, 14)
+	t1.position = Vector2(x0, 62)
+	menu_root.add_child(t1)
+	var t2 := ui_label("LEGENDS", 84, GOLD_TXT, head_font, 14)
+	t2.position = Vector2(x0, 146)
+	menu_root.add_child(t2)
+	var tag := ui_label("Ten seasons. Level 1. Become the best in the world.", 18, Color(0.82, 0.88, 1.0), italic_font, 5)
+	tag.position = Vector2(x0 + 4, 248)
+	menu_root.add_child(tag)
+	# Menu cards: the big choices stacked, Settings and Exit side by side at the bottom
+	var entries := menu_entries()
+	var y := 296.0
+	var small_x := x0
+	for i in entries.size():
+		var e: Array = entries[i]
+		var small := String(e[1]) == ""
+		var sz := Vector2(279, 42) if small else Vector2(570, 56)
+		var card := slant(Color(0.06, 0.1, 0.26, 0.94), Color(0.02, 0.04, 0.12, 0.94), sz, false, 14.0, GOLD_DIM, 2.0)
+		if small:
+			card.position = Vector2(small_x, y + 4)
+			small_x += sz.x + 12.0
+		else:
+			card.position = Vector2(x0, y)
+			y += sz.y + 9.0
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		menu_root.add_child(card)
+		var badge := slant(GOLD, GOLD.darkened(0.3), Vector2(40, sz.y - 16.0), false, 7.0, Color(0, 0, 0, 0), 0.0)
+		badge.position = Vector2(18, 8)
+		card.add_child(badge)
+		var bl := ui_label(str(i + 1), 20 if small else 24, Color(0.08, 0.05, 0.02), italic_font, 0)
+		bl.size = badge.size
+		bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.add_child(bl)
+		var title := ui_label(String(e[0]), 18 if small else 22, Color.WHITE, head_font, 4)
+		title.position = Vector2(72, 8 if small else 4)
+		card.add_child(title)
+		if not small:
+			var sub := ui_label(String(e[1]), 14, Color(0.7, 0.8, 1.0), null, 3)
+			sub.position = Vector2(72, 31)
+			card.add_child(sub)
+		var idx := i
+		card.mouse_entered.connect(func() -> void:
+			menu_sel = idx
+			menu_refresh())
+		card.gui_input.connect(func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				menu_pick(idx))
+		menu_items.append({"card": card, "cb": e[2]})
+	var hint := ui_label("Number keys, arrows + Enter, or click", 13, Color(0.7, 0.75, 0.85), null, 3)
+	hint.position = Vector2(x0 + 4, vp.y - 30.0)
+	menu_root.add_child(hint)
+	menu_refresh()
+
+
+func menu_refresh() -> void:
+	for i in menu_items.size():
+		var card: SlantBox = menu_items[i]["card"]
+		var on := i == menu_sel
+		card.c1 = Color(0.14, 0.26, 0.6, 0.97) if on else Color(0.06, 0.1, 0.26, 0.94)
+		card.border = GOLD if on else GOLD_DIM
+		card.glow = 1.0 if on else 0.0
+		card.queue_redraw()
+
+
+func menu_pick(i: int) -> void:
+	if i < 0 or i >= menu_items.size():
+		return
+	var cb: Callable = menu_items[i]["cb"]
+	cb.call()
+
+
+func menu_key(k: int) -> void:
+	var n := menu_items.size()
+	if n == 0:
+		return
+	if k >= KEY_1 and k < KEY_1 + n:
+		menu_pick(k - KEY_1)
+	elif k == KEY_W or k == KEY_UP:
+		menu_sel = (menu_sel - 1 + n) % n
+		menu_refresh()
+	elif k == KEY_S or k == KEY_DOWN:
+		menu_sel = (menu_sel + 1) % n
+		menu_refresh()
+	elif k == KEY_ENTER or k == KEY_SPACE:
+		menu_pick(menu_sel)
+	elif k == KEY_N:
+		show_league_pick()
+	elif k == KEY_C:
+		continue_career()
 
 
 func continue_career() -> void:
@@ -9892,8 +10181,11 @@ func tutorial_update() -> void:
 	pos.x = minf(pos.x, 100.0)
 	if tut_label == null:
 		tut_label = Label.new()
-		tut_label.add_theme_font_size_override("font_size", 22)
+		tut_label.add_theme_font_size_override("font_size", 20)
 		tut_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		# Wrap inside the gap between the stats panel (left) and the controls hint (right)
+		tut_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tut_label.custom_minimum_size = Vector2(minf(560.0, get_viewport().get_visible_rect().size.x - 760.0), 0)
 		tut_label.add_theme_stylebox_override("normal", flat_box(Color(0.02, 0.035, 0.07, 0.9), GOLD, 2, 10, 16))
 		ui_layer.add_child(tut_label)
 	if tut_step < TUT_TEXT.size():

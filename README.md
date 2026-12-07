@@ -69,7 +69,7 @@ The first time you open it, Godot takes a minute to import the 3D models.
 | Call a play | **1–6** on the playbook screen (Enter = coach calls it) |
 | Number keys | Top row or numpad both work |
 | Throw (QB) | **1–4**: the play freezes. Pick BULLET / TOUCH / LOB (Tab, Q/E or mouse wheel), put the landing spot anywhere your arm can reach with the mouse or WASD (ring shows OPEN / TIGHT / COVERED), click or Enter to throw, Esc to cancel |
-| Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Use it on any pass play. Practice it in **[6] Field General Lab** on the main menu. |
+| Field General (QB) | **G** in the pocket: freezes the play, top-down view. Pick a receiver (1–4 or click), click the field to draw his route or use the arrows for quick routes, Enter to run it. Use it on any pass play. Practice it in **Field General Lab** on the main menu. |
 | Ball Control (QB) | **Shift** while your pass is in the air, once per game: fly the ball yourself. Mouse: left/right turns, up/down raises and lowers the ball, hold left-click faster, hold right-click slower. Keys: A/D bank, W faster, S slower, Space climb to one of your receivers. Unlimited in the Field General Lab. |
 | Camera | **C** |
 | Snap / Continue | **Enter** |
